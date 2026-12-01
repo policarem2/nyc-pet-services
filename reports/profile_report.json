@@ -1,0 +1,102 @@
+{
+    "dog_licensing": {
+        "record_count": 819323,
+        "column_count": 8,
+        "partition_count": 17,
+        "schema": {
+            "animalbirth": "string",
+            "animalgender": "string",
+            "animalname": "string",
+            "breedname": "string",
+            "extract_year": "string",
+            "licenseexpireddate": "string",
+            "licenseissueddate": "string",
+            "zipcode": "string"
+        },
+        "missing_values": {
+            "animalbirth": 0,
+            "animalgender": 21,
+            "animalname": 0,
+            "breedname": 0,
+            "extract_year": 0,
+            "licenseexpireddate": 82,
+            "licenseissueddate": 0,
+            "zipcode": 9
+        },
+        "duplicates": {
+            "distinct_count": 778023,
+            "duplicate_count": 41300,
+            "duplicate_percentage": 5.04
+        }
+    },
+    "dog_runs": {
+        "record_count": 95,
+        "column_count": 16,
+        "partition_count": 5,
+        "schema": {
+            "borough": "string",
+            "communityboard": "string",
+            "councildistrict": "string",
+            "department": "string",
+            "dog_area_type": "string",
+            "featurestatus": "string",
+            "gispropnum": "string",
+            "name": "string",
+            "objectid": "string",
+            "parentid": "string",
+            "precinct": "string",
+            "seating": "string",
+            "surface": "string",
+            "system": "string",
+            "the_geom": "struct<coordinates:array<array<array<array<double>>>>,type:string>",
+            "zipcode": "string"
+        },
+        "missing_values": {
+            "borough": 0,
+            "communityboard": 9,
+            "councildistrict": 7,
+            "department": 0,
+            "dog_area_type": 0,
+            "featurestatus": 0,
+            "gispropnum": 3,
+            "name": 0,
+            "objectid": 0,
+            "parentid": 3,
+            "precinct": 7,
+            "seating": 72,
+            "surface": 76,
+            "system": 3,
+            "the_geom": 0,
+            "zipcode": 11
+        },
+        "duplicates": {
+            "distinct_count": 95,
+            "duplicate_count": 0,
+            "duplicate_percentage": 0.0
+        }
+    },
+    "census": {
+        "record_count": 33772,
+        "column_count": 5,
+        "partition_count": 1,
+        "schema": {
+            "NAME": "string",
+            "B01003_001E": "string",
+            "B11001_001E": "string",
+            "B19013_001E": "string",
+            "zip code tabulation area": "string"
+        },
+        "missing_values": {
+            "NAME": 0,
+            "B01003_001E": 0,
+            "B11001_001E": 0,
+            "B19013_001E": 0,
+            "zip code tabulation area": 0
+        },
+        "duplicates": {
+            "distinct_count": 33772,
+            "duplicate_count": 0,
+            "duplicate_percentage": 0.0
+        }
+    }
+}

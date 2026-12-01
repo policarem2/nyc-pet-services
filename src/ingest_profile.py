@@ -7,8 +7,10 @@ Load our raw datasets into Spark DataFrames and examine
 their structure and quality before cleaning and analysis.
 """
 
+import json
 from pathlib import Path
 from pyspark.sql import SparkSession
+from pyspark.sql import functions as F
 
 
 RAW_DIR = Path("data/raw")
@@ -81,16 +83,102 @@ def inspect_dataset(df, dataset_name):
     print(f"Dataset: {dataset_name}")
     print("=" * 60)
 
-    # Basic information about the DataFrame.
-    print(f"Record count: {df.count():,}")
-    print(f"Column count: {len(df.columns)}")
-    print(f"Partitions: {df.rdd.getNumPartitions()}")
+    record_count = df.count()
+    column_count = len(df.columns)
+    partition_count = df.rdd.getNumPartitions()
+
+    print(f"Record count: {record_count:,}")
+    print(f"Column count: {column_count}")
+    print(f"Partitions: {partition_count}")
 
     print("\nSchema:")
     df.printSchema()
 
     print("\nSample records:")
     df.show(5, truncate=30)
+
+    # Store the basic dataset information for our report.
+    return {
+        "record_count": record_count,
+        "column_count": column_count,
+        "partition_count": partition_count,
+        "schema": dict(df.dtypes)
+    }
+
+def profile_missing_values(df, dataset_name):
+    """Count missing values in each column."""
+
+    print(f"\nMissing values: {dataset_name}")
+
+    # Count null values across all columns in one aggregation.
+    null_counts = df.select([
+        F.count(
+            F.when(F.col(column).isNull(), 1)
+        ).alias(column)
+        for column in df.columns
+    ])
+
+    # Only collect the aggregated results, not the entire dataset.
+    results = null_counts.collect()[0].asDict()
+
+    for column, count in results.items():
+        print(f"  {column}: {count:,}")
+
+    return results
+
+def profile_duplicates(df, record_count, dataset_name):
+    """Identify exact duplicate records."""
+
+    print(f"\nDuplicate records: {dataset_name}")
+
+    # Compare the original count with the distinct row count.
+    distinct_count = df.distinct().count()
+    duplicate_count = record_count - distinct_count
+
+    duplicate_percentage = (
+        duplicate_count / record_count * 100
+        if record_count > 0 else 0
+    )
+
+    print(f"  Original records: {record_count:,}")
+    print(f"  Distinct records: {distinct_count:,}")
+    print(f"  Duplicate records: {duplicate_count:,}")
+    print(f"  Duplicate percentage: {duplicate_percentage:.2f}%")
+
+    return {
+        "distinct_count": distinct_count,
+        "duplicate_count": duplicate_count,
+        "duplicate_percentage": round(duplicate_percentage, 2)
+    }
+
+def profile_dataset(df, dataset_name):
+    """Run all profiling steps for a dataset."""
+
+    profile = inspect_dataset(df, dataset_name)
+
+    profile["missing_values"] = profile_missing_values(
+        df, dataset_name
+    )
+
+    profile["duplicates"] = profile_duplicates(
+        df,
+        profile["record_count"],
+        dataset_name
+    )
+
+    return profile
+
+def save_profile_report(report):
+    """Save our profiling results to a JSON file."""
+
+    REPORTS_DIR.mkdir(parents=True, exist_ok=True)
+
+    output_path = REPORTS_DIR / "profile_report.json"
+
+    with open(output_path, "w", encoding="utf-8") as file:
+        json.dump(report, file, indent=4)
+
+    print(f"\nProfiling report saved to: {output_path}")
 
 
 def main():
@@ -100,21 +188,41 @@ def main():
         print("\nSpark initialized successfully")
         print(f"Spark version: {spark.version}")
         print(f"Spark master: {spark.sparkContext.master}")
-        print(f"Default parallelism: {spark.sparkContext.defaultParallelism}")
+        print(
+            f"Default parallelism: "
+            f"{spark.sparkContext.defaultParallelism}"
+        )
 
         # Load our available datasets.
-        dog_licensing = load_json_dataset(spark, "dog_licensing")
-        dog_runs = load_json_dataset(spark, "dog_runs")
+        dog_licensing = load_json_dataset(
+            spark, "dog_licensing"
+        )
+
+        dog_runs = load_json_dataset(
+            spark, "dog_runs"
+        )
 
         census = load_csv_dataset(
             spark,
             RAW_DIR / "census" / "acs_2024.csv"
         )
 
-        # Inspect each dataset before cleaning.
-        inspect_dataset(dog_licensing, "Dog Licensing")
-        inspect_dataset(dog_runs, "Dog Runs")
-        inspect_dataset(census, "Census Demographics")
+        # Store our datasets so we can profile them in a loop.
+        datasets = {
+            "dog_licensing": dog_licensing,
+            "dog_runs": dog_runs,
+            "census": census
+        }
+
+        report = {}
+
+        # Run the same profiling steps for each dataset.
+        for dataset_name, df in datasets.items():
+            report[dataset_name] = profile_dataset(
+                df, dataset_name
+            )
+
+        save_profile_report(report)
 
     finally:
         spark.stop()
