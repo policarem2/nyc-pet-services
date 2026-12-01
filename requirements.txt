@@ -1,5 +1,6 @@
 pyspark
 pymongo
-pandas
+pandas<3.0
 pyarrow
 matplotlib
+requests
