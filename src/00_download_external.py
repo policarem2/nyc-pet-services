@@ -1,207 +1,246 @@
-"""
-00_download_external.py
-Grabs the three outside datasets we need and drops them in data/raw/:
+"""NYC Pet Services Demand Analysis - External Data Acquisition.
 
-  osm_pet_services.csv  - vets, groomers, pet stores from OpenStreetMap (Overpass API)
-  census_acs_zcta.csv   - population, households, median income by ZIP (Census ACS 5-year)
-  zcta_centroids.csv    - lat/lon center + land area for each ZIP (Census Gazetteer)
-
-Only uses the Python standard library, so no extra installs.
-
-Usage:
-    python src/00_download_external.py                 # all three
-    python src/00_download_external.py --what osm      # just one (osm, census, gazetteer)
-
-If a download fails, the error message says which URL died. The Census ones are
-by year, so if the default year isn't published yet try --acs-year / --gaz-year
-with an earlier one (2022 or 2023 should work).
+This is the extraction stage of our ETL pipeline. We use Python and APIs
+to collect raw JSON and CSV data before cleaning and joining it in PySpark.
 """
 
-import argparse
 import csv
-import io
 import json
 import os
-import time
-import urllib.parse
-import urllib.request
-import zipfile
+from pathlib import Path
 
-# Census asks for a real user agent, and Overpass is happier with one too.
-USER_AGENT = "nyc-pet-services-class-project/1.0 (student project)"
+import requests
 
-# Rough box around NYC: south, west, north, east.
-# Heads up: this also catches bits of NJ and Long Island. That's fine for
-# "how far is the nearest vet" since people cross borders, but keep it in mind.
-NYC_BBOX = (40.49, -74.27, 40.92, -73.68)
-OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+RAW_DIR = Path("data/raw")
+BASE_URL = "https://data.cityofnewyork.us/resource"
 
-NYC_ZIP_MIN = 10001
-NYC_ZIP_MAX = 11697
+# Download in batches so we don't have to hold the entire dataset in memory.
+BATCH_SIZE = 50000
 
 
-def http_get(url, data=None, retries=3, timeout=300):
-    """GET (or POST if data is given) with a few retries, returns raw bytes."""
-    last_error = None
-    for attempt in range(1, retries + 1):
-        try:
-            req = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT})
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                return resp.read()
-        except Exception as e:  # network stuff fails in a lot of ways, just retry
-            last_error = e
-            print(f"  attempt {attempt} for {url} failed: {e}")
-            time.sleep(5 * attempt)
-    raise RuntimeError(f"Gave up on {url}: {last_error}")
+def download_dataset(url, dataset_name, order_by, batch_size=BATCH_SIZE,
+                     max_records=None, where=None):
+    """Download paginated API records into separate JSON batch files."""
+    output_dir = RAW_DIR / dataset_name
+    if output_dir.exists() and any(output_dir.iterdir()):
+        raise FileExistsError(f"{output_dir} already contains files.")
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    offset = 0
+    batch_number = 0
+    total_downloaded = 0
+
+    while True:
+        # Allow smaller downloads for testing and different input sizes.
+        if max_records is not None:
+            remaining = max_records - total_downloaded
+            if remaining <= 0:
+                break
+            request_limit = min(batch_size, remaining)
+        else:
+            request_limit = batch_size
+
+        # Pagination lets us retrieve records in a consistent order.
+        params = {
+            "$limit": request_limit,
+            "$offset": offset,
+            "$order": order_by
+        }
+        # Use a date filter when requesting a specific year of 311 data.
+        if where is not None:
+            params["$where"] = where
+
+        response = requests.get(url, params=params, timeout=60)
+        response.raise_for_status()
+        records = response.json()
+
+        if not records:
+            break
+
+        # Separate JSON files can be read in parallel by Spark later on.
+        output_file = output_dir / f"batch_{batch_number:05d}.json"
+        with open(output_file, "w", encoding="utf-8") as f:
+            json.dump(records, f)
+
+        # Use the actual number of records in case the last batch is smaller.
+        offset += len(records)
+        batch_number += 1
+        total_downloaded += len(records)
+        print(f"{dataset_name}: {total_downloaded:,} records downloaded")
+
+    print(f"Download complete: {dataset_name}")
+    return total_downloaded
 
 
-def write_csv(path, header, rows):
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    with open(path, "w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow(header)
-        writer.writerows(rows)
-    print(f"wrote {len(rows)} rows -> {path}")
+def download_bulk_csv(dataset_id, dataset_name):
+    """Stream a large CSV export directly to disk."""
+    url = (
+        f"https://data.cityofnewyork.us/api/v3/views/"
+        f"{dataset_id}/export.csv?accessType=DOWNLOAD"
+    )
+    output_dir = RAW_DIR / dataset_name
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_file = output_dir / f"{dataset_name}.csv"
+    temp_file = output_dir / f"{dataset_name}.csv.part"
+
+    if output_file.exists() or temp_file.exists():
+        raise FileExistsError(f"Download files already exist in {output_dir}")
+
+    bytes_downloaded = 0
+    print(f"Requesting bulk export for {dataset_name}...", flush=True)
+
+    # 311 is much larger than our other datasets, so we stream it in
+    # 1 MiB chunks instead of loading the whole response into memory.
+    with requests.get(url, stream=True, timeout=(30, 300)) as response:
+        response.raise_for_status()
+        with open(temp_file, "wb") as f:
+            for chunk in response.iter_content(chunk_size=1024 * 1024):
+                if chunk:
+                    f.write(chunk)
+                    bytes_downloaded += len(chunk)
+                    print(
+                        f"{dataset_name}: "
+                        f"{bytes_downloaded / (1024 ** 2):,.2f} MiB downloaded",
+                        end="\r", flush=True
+                    )
+
+    # Keep the .part extension until the download finishes successfully.
+    temp_file.rename(output_file)
+    print(f"\nDownload complete: {dataset_name}")
+    return output_file
 
 
-def zip_in_nyc_range(z):
+def download_census_data(year=2024):
+    """Download population, household counts and income from the ACS."""
+    # Keep the API key outside the source code and Git repository.
+    api_key = os.getenv("CENSUS_API_KEY")
+    if not api_key:
+        raise ValueError("CENSUS_API_KEY is not configured.")
+
+    url = f"https://api.census.gov/data/{year}/acs/acs5"
+
+    # Census ZCTAs approximate ZIP codes for our later Spark SQL joins.
+    # B01003: population, B11001: households, B19013: median income.
+    params = {
+        "get": "NAME,B01003_001E,B11001_001E,B19013_001E",
+        "for": "zip code tabulation area:*",
+        "key": api_key
+    }
+    output_dir = RAW_DIR / "census"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_file = output_dir / f"acs_{year}.csv"
+    temp_file = output_dir / f"acs_{year}.csv.part"
+
+    if output_file.exists() or temp_file.exists():
+        raise FileExistsError("Census download files already exist.")
+
+    print("Requesting Census demographic data...")
+    response = requests.get(url, params=params, timeout=120)
+    if response.status_code != 200:
+        raise RuntimeError(f"Census API returned HTTP {response.status_code}")
     try:
-        return NYC_ZIP_MIN <= int(z) <= NYC_ZIP_MAX
-    except (TypeError, ValueError):
-        return False
+        records = response.json()
+    except ValueError:
+        raise RuntimeError("Census did not return JSON. Check API key activation.") from None
+
+    # The first row contains column names, so we can write the response
+    # directly to CSV and leave the cleaning for Spark.
+    with open(temp_file, "w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerows(records)
+
+    temp_file.rename(output_file)
+    print(f"Census: {len(records) - 1:,} records downloaded")
+    print(f"Download complete: {output_file}")
+    return output_file
 
 
-# ---------- OpenStreetMap ----------
+def download_osm_data():
+    """Download pet service locations using the Overpass API."""
+    url = "https://overpass.osm.ch/api/interpreter"
 
-def classify_osm(tags):
-    """Turn OSM tags into one of our three categories (or None)."""
-    if tags.get("amenity") == "veterinary":
-        return "vet"
-    if tags.get("shop") == "pet_grooming":
-        return "groomer"
-    if tags.get("shop") == "pet":
-        return "pet_store"
-    return None
+    # Search NYC for vets, pet stores and groomers. Include nodes, ways
+    # and relations so we get points as well as mapped buildings/areas.
+    query = """
+    [out:json][timeout:180];
+    area["boundary"="administrative"]["wikidata"="Q60"]->.nyc;
+    (
+        nwr["amenity"="veterinary"](area.nyc);
+        nwr["shop"="pet"](area.nyc);
+        nwr["shop"="pet_grooming"](area.nyc);
+    );
+    out center;
+    """
+    output_dir = RAW_DIR / "osm"
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_file = output_dir / "pet_services.json"
+    temp_file = output_dir / "pet_services.json.part"
 
+    if output_file.exists() or temp_file.exists():
+        raise FileExistsError("OpenStreetMap download files already exist.")
 
-def parse_osm(elements):
-    """Overpass elements -> list of csv rows, with exact-duplicate spots removed."""
-    rows, seen = [], set()
-    for el in elements:
-        tags = el.get("tags", {})
-        category = classify_osm(tags)
-        lat = el.get("lat", el.get("center", {}).get("lat"))
-        lon = el.get("lon", el.get("center", {}).get("lon"))
-        if category is None or lat is None or lon is None:
-            continue
-        name = tags.get("name", "")
-        # Same shop sometimes shows up as both a node and a building outline,
-        # so drop things with the same category/name at basically the same spot.
-        key = (category, name, round(lat, 4), round(lon, 4))
-        if key in seen:
-            continue
-        seen.add(key)
-        rows.append([el.get("type", ""), el.get("id", ""), category, name,
-                     lat, lon, tags.get("addr:postcode", "")])
-    return rows
+    headers = {
+        "User-Agent": "NYU-Pet-Services-Academic-Project/1.0",
+        "Accept": "application/json"
+    }
+    print("Requesting OpenStreetMap pet services...")
+    response = requests.post(
+        url, data={"data": query}, headers=headers, timeout=(30, 240)
+    )
+    if response.status_code != 200:
+        print("Status code:", response.status_code)
+        print("Response preview:", response.text[:500])
+    response.raise_for_status()
+    records = response.json()
 
+    if "elements" not in records or records.get("remark"):
+        raise RuntimeError("Unexpected or incomplete Overpass response.")
+    if not records["elements"]:
+        raise RuntimeError("Overpass returned no pet service locations.")
 
-def download_osm(out_path):
-    south, west, north, east = NYC_BBOX
-    bbox = f"{south},{west},{north},{east}"
-    query = f"""[out:json][timeout:180];
-(
-  nwr["amenity"="veterinary"]({bbox});
-  nwr["shop"="pet"]({bbox});
-  nwr["shop"="pet_grooming"]({bbox});
-);
-out center tags;"""
-    print("asking Overpass for NYC pet services (can take a minute)...")
-    raw = http_get(OVERPASS_URL, data=urllib.parse.urlencode({"data": query}).encode())
-    elements = json.loads(raw)["elements"]
-    rows = parse_osm(elements)
-    write_csv(out_path, ["osm_type", "osm_id", "category", "name", "lat", "lon", "postcode"], rows)
-    for cat in ("vet", "groomer", "pet_store"):
-        print(f"  {cat}: {sum(1 for r in rows if r[2] == cat)}")
+    # Keep the nested JSON so we can practice working with arrays and
+    # nested fields in PySpark. Coordinates will support spatial analysis.
+    with open(temp_file, "w", encoding="utf-8") as f:
+        json.dump(records, f, ensure_ascii=False)
 
-
-# ---------- Census ACS ----------
-
-def parse_census(data):
-    """Census API json (list of lists, first row is the header) -> csv rows
-    for NYC-range ZIPs only."""
-    header, body = data[0], data[1:]
-    i_pop = header.index("B01003_001E")
-    i_hh = header.index("B11001_001E")
-    i_inc = header.index("B19013_001E")
-    i_zip = header.index("zip code tabulation area")
-    rows = []
-    for r in body:
-        if zip_in_nyc_range(r[i_zip]):
-            # Census uses big negative numbers like -666666666 for "no data".
-            # Leave them in here, 02_aggregate_zip.py turns them into nulls.
-            rows.append([r[i_zip], r[i_pop], r[i_hh], r[i_inc]])
-    return rows
+    temp_file.rename(output_file)
+    print(f"OpenStreetMap: {len(records['elements']):,} elements downloaded")
+    print(f"Download complete: {output_file}")
+    return output_file
 
 
-def download_census(out_path, year):
-    url = (f"https://api.census.gov/data/{year}/acs/acs5"
-           "?get=B01003_001E,B11001_001E,B19013_001E"
-           "&for=zip%20code%20tabulation%20area:*")
-    print(f"asking Census for ACS {year} 5-year by ZIP...")
-    data = json.loads(http_get(url))
-    rows = parse_census(data)
-    write_csv(out_path, ["zip", "population", "households", "median_income"], rows)
+def download_311_year(year, max_records=None):
+    """Download one year of 311 requests using the paginated API."""
+    if year < 2020:
+        dataset_id = "76ig-c548"
+    else:
+        dataset_id = "erm2-nwe9"
 
+    # Smaller time ranges make downloads easier to manage and give us
+    # different input sizes for our Spark benchmarks.
+    where = (
+        f"created_date >= '{year}-01-01T00:00:00' AND "
+        f"created_date < '{year + 1}-01-01T00:00:00'"
+    )
 
-# ---------- Gazetteer (ZIP centroids) ----------
+    # Keep test records separate so we don't count them twice later.
+    dataset_name = f"311/{year}"
+    if max_records is not None:
+        dataset_name = f"311_test/{year}"
 
-def parse_gazetteer(text):
-    """Tab-separated gazetteer text -> csv rows (zip, lat, lon, land_sqmi)."""
-    reader = csv.reader(io.StringIO(text), delimiter="\t")
-    # The header has stray spaces on some column names, so strip them.
-    header = [h.strip() for h in next(reader)]
-    i_zip = header.index("GEOID")
-    i_lat = header.index("INTPTLAT")
-    i_lon = header.index("INTPTLONG")
-    i_area = header.index("ALAND_SQMI")
-    rows = []
-    for r in reader:
-        if len(r) <= max(i_zip, i_lat, i_lon, i_area):
-            continue
-        z = r[i_zip].strip()
-        if zip_in_nyc_range(z):
-            rows.append([z, r[i_lat].strip(), r[i_lon].strip(), r[i_area].strip()])
-    return rows
-
-
-def download_gazetteer(out_path, year):
-    url = (f"https://www2.census.gov/geo/docs/maps-data/data/gazetteer/"
-           f"{year}_Gazetteer/{year}_Gaz_zcta_national.zip")
-    print(f"downloading ZIP centroids ({year} gazetteer)...")
-    raw = http_get(url)
-    with zipfile.ZipFile(io.BytesIO(raw)) as z:
-        txt_name = [n for n in z.namelist() if n.endswith(".txt")][0]
-        text = z.read(txt_name).decode("utf-8", errors="replace")
-    rows = parse_gazetteer(text)
-    write_csv(out_path, ["zip", "lat", "lon", "land_sqmi"], rows)
+    return download_dataset(
+        url=f"{BASE_URL}/{dataset_id}.json",
+        dataset_name=dataset_name,
+        order_by="unique_key",
+        batch_size=BATCH_SIZE,
+        max_records=max_records,
+        where=where
+    )
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--what", choices=["all", "osm", "census", "gazetteer"], default="all")
-    parser.add_argument("--out-dir", default="data/raw")
-    parser.add_argument("--acs-year", type=int, default=2023)
-    parser.add_argument("--gaz-year", type=int, default=2023)
-    args = parser.parse_args()
-
-    if args.what in ("all", "osm"):
-        download_osm(os.path.join(args.out_dir, "osm_pet_services.csv"))
-    if args.what in ("all", "census"):
-        download_census(os.path.join(args.out_dir, "census_acs_zcta.csv"), args.acs_year)
-    if args.what in ("all", "gazetteer"):
-        download_gazetteer(os.path.join(args.out_dir, "zcta_centroids.csv"), args.gaz_year)
+    # Start with a small test before downloading full years.
+    download_311_year(2025, max_records=5000)
 
 
 if __name__ == "__main__":
