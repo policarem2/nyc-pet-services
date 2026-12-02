@@ -20,12 +20,14 @@ REPORTS_DIR = Path("reports")
 def create_spark_session():
     """Set up Spark for local data processing."""
 
-    # Use all available CPU cores for local Spark processing.
-    # We can adjust this later when testing scalability.
     spark = (
         SparkSession.builder
         .appName("NYC Pet Services Demand Analysis")
         .master("local[*]")
+        .config(
+            "spark.hadoop.mapreduce.fileoutputcommitter.algorithm.version",
+            "2"
+        )
         .getOrCreate()
     )
 
