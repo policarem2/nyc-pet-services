@@ -238,6 +238,21 @@ def download_311_year(year, max_records=None):
     )
 
 
+def download_nyc_zctas():
+    """Download NYC geographic boundaries for our study area."""
+
+    url = f"{BASE_URL}/35j5-n34v.json"
+
+    # Use the official NYC ZCTA dataset instead of
+    # assuming every ZIP in our licensing data is in NYC.
+    return download_dataset(
+        url=url,
+        dataset_name="nyc_zctas",
+        order_by=":id",
+        batch_size=500
+    )
+
+
 def main():
     # Start with a small test before downloading full years.
     download_311_year(2025, max_records=5000)
