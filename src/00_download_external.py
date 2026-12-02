@@ -209,33 +209,86 @@ def download_osm_data():
     return output_file
 
 
+
 def download_311_year(year, max_records=None):
-    """Download one year of 311 requests using the paginated API."""
+    """Download relevant animal-related 311 complaints."""
+
+    # NYC separates its historical and recent 311 datasets.
     if year < 2020:
         dataset_id = "76ig-c548"
     else:
         dataset_id = "erm2-nwe9"
 
-    # Smaller time ranges make downloads easier to manage and give us
-    # different input sizes for our Spark benchmarks.
-    where = (
-        f"created_date >= '{year}-01-01T00:00:00' AND "
-        f"created_date < '{year + 1}-01-01T00:00:00'"
+    url = f"{BASE_URL}/{dataset_id}.json"
+
+    # Complaint categories identified during our exploratory analysis.
+    complaint_types = [
+        "Dead Animal",
+        "Animal-Abuse",
+        "Animal in a Park",
+        "Unsanitary Animal Pvt Property",
+        "Unleashed Dog",
+        "Illegal Animal Kept as Pet",
+        "Pet Shop",
+        "Illegal Animal Sold",
+        "Animal Facility - No Permit",
+        "Unsanitary Animal Facility"
+    ]
+
+    # Additional complaints identified through their descriptors.
+    complaint_descriptors = [
+        ("Noise", "Noise, Barking Dog (NR5)"),
+        ("Dirty Condition", "Dog Waste"),
+        ("Food Establishment", "Pet/Animal"),
+        ("Noise", "Noise, Other Animals (NR6)"),
+        ("Highway Condition", "Dead Animal"),
+        ("Consumer Complaint", "Pet Store"),
+        ("Noise", "Dog"),
+        ("Violation of Park Rules", "Dog Off Leash")
+    ]
+
+    # Format the complaint categories for the API query.
+    type_values = ", ".join(
+        f"'{category}'" for category in complaint_types
     )
 
-    # Keep test records separate so we don't count them twice later.
-    dataset_name = f"311/{year}"
-    if max_records is not None:
-        dataset_name = f"311_test/{year}"
+    type_filter = f"complaint_type IN ({type_values})"
 
+    descriptor_filters = []
+
+    for complaint_type, descriptor in complaint_descriptors:
+        condition = (
+            f"(complaint_type = '{complaint_type}' AND "
+            f"descriptor = '{descriptor}')"
+        )
+
+        descriptor_filters.append(condition)
+
+    descriptor_filter = " OR ".join(descriptor_filters)
+
+    # Filter by year and relevant complaint categories at the source.
+    # This avoids downloading millions of unrelated records.
+    where = (
+        f"created_date >= '{year}-01-01T00:00:00' AND "
+        f"created_date < '{year + 1}-01-01T00:00:00' AND "
+        f"({type_filter} OR {descriptor_filter})"
+    )
+
+    dataset_name = f"311/{year}"
+
+    if max_records is not None:
+        dataset_name = f"311_filtered_test/{year}"
+
+    # Use smaller batches because previous 311 requests timed out.
     return download_dataset(
-        url=f"{BASE_URL}/{dataset_id}.json",
+        url=url,
         dataset_name=dataset_name,
         order_by="unique_key",
-        batch_size=BATCH_SIZE,
+        batch_size=2000,
         max_records=max_records,
         where=where
     )
+
 
 
 def download_nyc_zctas():

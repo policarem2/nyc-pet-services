@@ -210,6 +210,182 @@ def clean_census(df):
     return df
 
 
+def clean_311_complaints(df):
+    """Clean and categorize animal-related 311 complaints."""
+
+    print("\nCleaning 311 complaints...")
+
+    original_count = df.count()
+
+    # Remove exact duplicate records.
+    df = df.dropDuplicates()
+
+    distinct_count = df.count()
+
+    # Keep the columns that are useful for our analysis.
+    df = df.select(
+        "unique_key",
+        "incident_zip",
+        "complaint_type",
+        "descriptor",
+        "created_date",
+        "closed_date",
+        "borough",
+        "latitude",
+        "longitude",
+        "status",
+        "agency"
+    )
+
+    df = (
+        df
+        .withColumnRenamed("unique_key", "complaint_id")
+        .withColumnRenamed("incident_zip", "zipcode")
+    )
+
+    # Reuse the ZIP cleaning function from our other datasets.
+    df = standardize_zipcode(df)
+
+    # Convert dates and geographic coordinates to useful data types.
+    df = (
+        df
+        .withColumn(
+            "created_date",
+            F.expr("try_cast(created_date AS DATE)")
+        )
+        .withColumn(
+            "closed_date",
+            F.expr("try_cast(closed_date AS DATE)")
+        )
+        .withColumn(
+            "latitude",
+            F.expr("try_cast(latitude AS DOUBLE)")
+        )
+        .withColumn(
+            "longitude",
+            F.expr("try_cast(longitude AS DOUBLE)")
+        )
+        .withColumn(
+            "borough",
+            F.upper(F.trim(F.col("borough")))
+        )
+    )
+
+    # Check complaint IDs before counting individual service requests.
+    missing_ids = df.filter(
+        F.col("complaint_id").isNull() |
+        (F.trim(F.col("complaint_id")) == "")
+    ).count()
+
+    duplicate_ids = (
+        df.groupBy("complaint_id")
+        .count()
+        .filter(F.col("count") > 1)
+        .count()
+    )
+
+    print(f"Missing complaint IDs: {missing_ids:,}")
+    print(f"Repeated complaint IDs: {duplicate_ids:,}")
+
+    if missing_ids > 0 or duplicate_ids > 0:
+        raise ValueError("Complaint IDs need further inspection.")
+
+    # Make sure all complaints belong to our intended analysis year.
+    invalid_dates = df.filter(
+        F.col("created_date").isNull() |
+        (F.year("created_date") != 2024)
+    ).count()
+
+    if invalid_dates > 0:
+        raise ValueError("Unexpected complaint creation dates.")
+
+    # Group related complaints so we can analyze them separately.
+    complaint_type = F.col("complaint_type")
+    descriptor = F.col("descriptor")
+
+    welfare = complaint_type.isin(
+        "Animal-Abuse",
+        "Illegal Animal Kept as Pet",
+        "Illegal Animal Sold"
+    )
+
+    dog_community = (
+        (complaint_type == "Unleashed Dog") |
+        (
+            (complaint_type == "Noise") &
+            descriptor.isin("Noise, Barking Dog (NR5)", "Dog")
+        ) |
+        (
+            (complaint_type == "Dirty Condition") &
+            (descriptor == "Dog Waste")
+        ) |
+        (
+            (complaint_type == "Violation of Park Rules") &
+            (descriptor == "Dog Off Leash")
+        )
+    )
+
+    facility = (
+        complaint_type.isin(
+            "Pet Shop",
+            "Animal Facility - No Permit",
+            "Unsanitary Animal Facility"
+        ) |
+        (
+            (complaint_type == "Consumer Complaint") &
+            (descriptor == "Pet Store")
+        )
+    )
+
+    sanitation = (
+        (complaint_type == "Unsanitary Animal Pvt Property") |
+        (
+            (complaint_type == "Food Establishment") &
+            (descriptor == "Pet/Animal")
+        )
+    )
+
+    df = df.withColumn(
+        "complaint_category",
+        F.when(welfare, "animal_welfare")
+        .when(dog_community, "dog_community")
+        .when(facility, "facility_commercial")
+        .when(sanitation, "animal_sanitation")
+        .otherwise("general_animal")
+    )
+
+    # Keep complaints with missing ZIPs for possible geographic
+    # recovery later instead of immediately throwing them away.
+    missing_zipcodes = df.filter(
+        F.col("zipcode").isNull()
+    ).count()
+
+    missing_coordinates = df.filter(
+        F.col("latitude").isNull() |
+        F.col("longitude").isNull()
+    ).count()
+
+    print(f"Original records: {original_count:,}")
+    print(
+        f"Exact duplicates removed: "
+        f"{original_count - distinct_count:,}"
+    )
+    print(f"Missing or invalid ZIP codes: {missing_zipcodes:,}")
+    print(f"Missing coordinates: {missing_coordinates:,}")
+    print(f"Cleaned records: {df.count():,}")
+
+    print("\nComplaint category distribution:")
+
+    (
+        df.groupBy("complaint_category")
+        .count()
+        .orderBy(F.desc("count"))
+        .show(truncate=False)
+    )
+
+    return df
+
+
 def save_cleaned_dataset(df, dataset_name):
     """Save a cleaned dataset for the next pipeline stage."""
 
@@ -225,48 +401,41 @@ def save_cleaned_dataset(df, dataset_name):
     print(f"\nSaved cleaned dataset to: {output_path}")
 
 
+
 def main():
     spark = create_spark_session()
 
     try:
-        # Load our raw datasets using the existing ingestion functions.
-        dog_licensing = load_json_dataset(
-            spark, "dog_licensing"
-        )
-
-        dog_runs = load_json_dataset(
-            spark, "dog_runs"
-        )
-
+        # Load our raw datasets.
+        dog_licensing = load_json_dataset(spark, "dog_licensing")
+        dog_runs = load_json_dataset(spark, "dog_runs")
         census = load_csv_dataset(
-            spark,
-            RAW_DIR / "census" / "acs_2024.csv"
+            spark, RAW_DIR / "census" / "acs_2024.csv"
         )
+        complaints = load_json_dataset(spark, "311/2024")
 
-        # Clean each dataset independently.
+        # Clean each dataset using its own cleaning function.
         cleaned_licensing = clean_dog_licensing(dog_licensing)
         cleaned_runs = clean_dog_runs(dog_runs)
         cleaned_census = clean_census(census)
+        cleaned_complaints = clean_311_complaints(complaints)
 
+        # Store our cleaned DataFrames together so we can
+        # inspect and save them using the same loop.
         datasets = {
             "dog_licensing": cleaned_licensing,
             "dog_runs": cleaned_runs,
-            "census": cleaned_census
+            "census": cleaned_census,
+            "311_complaints": cleaned_complaints
         }
 
-        # Inspect and save our cleaned datasets.
         for dataset_name, df in datasets.items():
-
-            print("\n" + "=" * 60)
-            print(f"Cleaned dataset: {dataset_name}")
-            print("=" * 60)
+            print(f"\nCleaned dataset: {dataset_name}")
 
             df.printSchema()
             df.show(5, truncate=30)
 
             save_cleaned_dataset(df, dataset_name)
-
-        print("\nData cleaning completed successfully!")
 
     finally:
         spark.stop()

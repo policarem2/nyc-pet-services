@@ -159,6 +159,95 @@ def aggregate_dog_facilities(df):
     return aggregated
 
 
+def aggregate_311_complaints(df):
+    """Aggregate animal-related complaints by ZIP code."""
+
+    print("\nAggregating 311 complaints...")
+
+    original_count = df.count()
+
+    # Keep complaints with valid ZIPs for our geographic analysis.
+    # Records without ZIPs are still preserved in the cleaned data.
+    valid_complaints = df.filter(
+        F.col("zipcode").isNotNull()
+    )
+
+    valid_count = valid_complaints.count()
+
+    print(f"Total complaints: {original_count:,}")
+    print(f"Complaints with valid ZIPs: {valid_count:,}")
+    print(
+        f"Complaints without valid ZIPs: "
+        f"{original_count - valid_count:,}"
+    )
+
+    # Calculate total and category-specific counts in one aggregation.
+    aggregated = (
+        valid_complaints
+        .groupBy("zipcode")
+        .agg(
+            F.count("*").alias("animal_complaint_count"),
+
+            F.sum(
+                F.when(
+                    F.col("complaint_category") == "animal_welfare",
+                    1
+                ).otherwise(0)
+            ).alias("animal_welfare_complaints"),
+
+            F.sum(
+                F.when(
+                    F.col("complaint_category") == "dog_community",
+                    1
+                ).otherwise(0)
+            ).alias("dog_community_complaints"),
+
+            F.sum(
+                F.when(
+                    F.col("complaint_category") == "facility_commercial",
+                    1
+                ).otherwise(0)
+            ).alias("facility_complaints"),
+
+            F.sum(
+                F.when(
+                    F.col("complaint_category") == "animal_sanitation",
+                    1
+                ).otherwise(0)
+            ).alias("animal_sanitation_complaints"),
+
+            F.sum(
+                F.when(
+                    F.col("complaint_category") == "general_animal",
+                    1
+                ).otherwise(0)
+            ).alias("general_animal_complaints")
+        )
+    )
+
+    # Check that our category counts add up to the total for each ZIP.
+    category_total = (
+        F.col("animal_welfare_complaints") +
+        F.col("dog_community_complaints") +
+        F.col("facility_complaints") +
+        F.col("animal_sanitation_complaints") +
+        F.col("general_animal_complaints")
+    )
+
+    inconsistent_rows = aggregated.filter(
+        F.col("animal_complaint_count") != category_total
+    ).count()
+
+    if inconsistent_rows > 0:
+        raise ValueError("Complaint category totals do not match.")
+
+    validate_unique_zipcodes(aggregated, "311 complaints")
+
+    print(f"Aggregated ZIP codes: {aggregated.count():,}")
+
+    return aggregated
+
+
 def prepare_census(df):
     """Select demographic information for our joins."""
 
@@ -194,84 +283,142 @@ def validate_unique_zipcodes(df, dataset_name):
         )
 
 
-def join_datasets(nyc_zctas, licensing, facilities, census):
-    """Combine our datasets using NYC ZIP codes."""
+
+def join_datasets(
+    nyc_zctas,
+    licensing,
+    facilities,
+    census,
+    complaints
+):
+    """Join all aggregated datasets using NYC ZIP codes."""
 
     print("\nJoining datasets...")
 
-    # Check how many records fall outside our study area.
-    unmatched_licensing = licensing.join(
-        nyc_zctas.select("zipcode"),
-        on="zipcode",
-        how="left_anti"
+    # Check which ZIPs fall outside our official study area.
+    study_zipcodes = nyc_zctas.select("zipcode")
+
+    outside_licensing = licensing.join(
+        study_zipcodes, "zipcode", "left_anti"
     )
 
-    unmatched_facilities = facilities.join(
-        nyc_zctas.select("zipcode"),
-        on="zipcode",
-        how="left_anti"
+    outside_facilities = facilities.join(
+        study_zipcodes, "zipcode", "left_anti"
     )
 
-    print(
-        f"  Licensing ZIPs outside study area: "
-        f"{unmatched_licensing.count():,}"
+    outside_complaints = complaints.join(
+        study_zipcodes, "zipcode", "left_anti"
     )
 
     print(
-        f"  Facility ZIPs outside study area: "
-        f"{unmatched_facilities.count():,}"
+        f"Licensing ZIPs outside study area: "
+        f"{outside_licensing.count():,}"
     )
 
-    # Left joins preserve every ZIP in our NYC reference.
+    print(
+        f"Facility ZIPs outside study area: "
+        f"{outside_facilities.count():,}"
+    )
+
+    print(
+        f"Complaint ZIPs outside study area: "
+        f"{outside_complaints.count():,}"
+    )
+
+    excluded_complaints = (
+        outside_complaints
+        .agg(F.sum("animal_complaint_count"))
+        .first()[0]
+    ) or 0
+
+    print(
+        f"Complaints outside study area: "
+        f"{excluded_complaints:,}"
+    )
+
+    # Use our official NYC ZCTAs as the geographic foundation.
+    # Left joins preserve every ZIP in our study area.
     integrated = (
         nyc_zctas
-        .join(licensing, on="zipcode", how="left")
-        .join(facilities, on="zipcode", how="left")
-        .join(census, on="zipcode", how="left")
+        .join(licensing, "zipcode", "left")
+        .join(facilities, "zipcode", "left")
+        .join(census, "zipcode", "left")
+        .join(complaints, "zipcode", "left")
     )
 
-    # Missing counts mean no matching records were observed.
-    # Missing demographic estimates should remain null.
+    # Missing count values mean no matching records were found.
+    # Missing demographic values should remain null.
+    count_columns = [
+        "active_license_records",
+        "dog_facility_count",
+        "animal_complaint_count",
+        "animal_welfare_complaints",
+        "dog_community_complaints",
+        "facility_complaints",
+        "animal_sanitation_complaints",
+        "general_animal_complaints"
+    ]
+
     integrated = integrated.fillna(
-        0,
-        subset=[
-            "active_license_records",
-            "dog_facility_count"
-        ]
+        0, subset=count_columns
     )
 
     return integrated
 
 
+
+
 def calculate_initial_metrics(df):
-    """Calculate preliminary normalized demand metrics."""
+    """Calculate normalized metrics for comparing ZIP codes."""
 
-    print("\nCalculating initial demand metrics...")
+    print("\nCalculating initial metrics...")
 
-    # Normalize licensing counts by population so we can
-    # compare neighborhoods of different sizes.
-    df = df.withColumn(
-        "licenses_per_1000_residents",
-        F.when(
-            F.col("population") > 0,
-            F.round(
-                F.col("active_license_records")
-                / F.col("population") * 1000,
-                2
+    # Normalize counts so we can compare areas with different
+    # population sizes and numbers of licensing records.
+    df = (
+        df
+        .withColumn(
+            "licenses_per_1000_residents",
+            F.when(
+                F.col("population") > 0,
+                F.round(
+                    F.col("active_license_records") /
+                    F.col("population") * 1000,
+                    2
+                )
             )
         )
-    )
-
-    # Compare observed recreational facilities with
-    # the number of active licensing records.
-    df = df.withColumn(
-        "facilities_per_1000_licenses",
-        F.when(
-            F.col("active_license_records") > 0,
-            F.round(
-                F.col("dog_facility_count")
-                / F.col("active_license_records") * 1000,
-                2
+        .withColumn(
+            "facilities_per_1000_licenses",
+            F.when(
+                F.col("active_license_records") > 0,
+                F.round(
+                    F.col("dog_facility_count") /
+                    F.col("active_license_records") * 1000,
+                    2
+                )
+            )
+        )
+        .withColumn(
+            "complaints_per_1000_residents",
+            F.when(
+                F.col("population") > 0,
+                F.round(
+                    F.col("animal_complaint_count") /
+                    F.col("population") * 1000,
+                    2
+                )
+            )
+        )
+        .withColumn(
+            "complaints_per_1000_licenses",
+            F.when(
+                F.col("active_license_records") > 0,
+                F.round(
+                    F.col("animal_complaint_count") /
+                    F.col("active_license_records") * 1000,
+                    2
+                )
             )
         )
     )
@@ -279,54 +426,68 @@ def calculate_initial_metrics(df):
     return df
 
 
+
+
 def validate_integrated_dataset(df, expected_count):
-    """Check the quality of our joined dataset."""
+    """Check the structure and totals of our integrated dataset."""
 
     print("\nValidating integrated dataset...")
 
-    record_count = df.count()
+    actual_count = df.count()
 
-    validate_unique_zipcodes(df, "Integrated dataset")
+    validate_unique_zipcodes(df, "integrated dataset")
 
-    if record_count != expected_count:
+    if actual_count != expected_count:
         raise ValueError(
-            "The joined dataset does not match "
-            "our geographic reference count."
+            "Integrated dataset has an unexpected number of ZIPs."
         )
 
-    print(f"  Total NYC ZIP codes: {record_count:,}")
+    print(f"Expected ZIP codes: {expected_count:,}")
+    print(f"Actual ZIP codes: {actual_count:,}")
+    print(f"Total columns: {len(df.columns):,}")
 
-    print("\nIntegrated totals:")
+    # Check that complaint categories still add up after joining.
+    category_total = (
+        F.col("animal_welfare_complaints") +
+        F.col("dog_community_complaints") +
+        F.col("facility_complaints") +
+        F.col("animal_sanitation_complaints") +
+        F.col("general_animal_complaints")
+    )
+
+    inconsistent_rows = df.filter(
+        F.col("animal_complaint_count") != category_total
+    ).count()
+
+    if inconsistent_rows > 0:
+        raise ValueError("Integrated complaint totals do not match.")
+
+    # Inspect totals across our entire study area.
+    print("\nIntegrated dataset totals:")
 
     df.agg(
-        F.sum("active_license_records")
-        .alias("total_active_licenses"),
-
-        F.sum("dog_facility_count")
-        .alias("total_dog_facilities"),
-
-        F.count(
-            F.when(F.col("population").isNull(), 1)
-        ).alias("missing_population"),
-
-        F.count(
-            F.when(F.col("households").isNull(), 1)
-        ).alias("missing_households"),
-
-        F.count(
-            F.when(
-                F.col("median_household_income").isNull(),
-                1
-            )
-        ).alias("missing_income"),
-
-        F.count(
-            F.when(F.col("population") == 0, 1)
-        ).alias("zero_population")
-
+        F.sum("active_license_records").alias("total_licenses"),
+        F.sum("dog_facility_count").alias("total_facilities"),
+        F.sum("animal_complaint_count").alias("total_complaints")
     ).show(truncate=False)
 
-    print("\nTop 20 ZIP codes by active licensing records:")
+    print("\nMissing demographic values:")
+
+    for column in [
+        "population",
+        "households",
+        "median_household_income"
+    ]:
+        missing = df.filter(F.col(column).isNull()).count()
+        print(f"{column}: {missing:,}")
+
+    zero_population = df.filter(
+        F.col("population") == 0
+    ).count()
+
+    print(f"ZIP codes with zero population: {zero_population:,}")
+
+    print("\nTop ZIP codes by active licensing records:")
 
     (
         df.select(
@@ -334,11 +495,28 @@ def validate_integrated_dataset(df, expected_count):
             "active_license_records",
             "population",
             "dog_facility_count",
+            "animal_complaint_count",
             "licenses_per_1000_residents"
         )
         .orderBy(F.desc("active_license_records"))
         .show(20, truncate=False)
     )
+
+    print("\nTop ZIP codes by animal complaints:")
+
+    (
+        df.select(
+            "zipcode",
+            "animal_complaint_count",
+            "animal_welfare_complaints",
+            "dog_community_complaints",
+            "population",
+            "complaints_per_1000_residents"
+        )
+        .orderBy(F.desc("animal_complaint_count"))
+        .show(20, truncate=False)
+    )
+
 
 
 def save_integrated_dataset(df):
@@ -370,16 +548,17 @@ def save_integrated_dataset(df):
     print(f"Saved preliminary CSV to: {csv_path}")
 
 
+
 def main():
     spark = create_spark_session()
 
     try:
-        # Load our cleaned datasets from the previous stage.
-        licensing = load_processed_dataset(
+        # Load our cleaned Parquet datasets.
+        dog_licensing = load_processed_dataset(
             spark, "dog_licensing"
         )
 
-        facilities = load_processed_dataset(
+        dog_runs = load_processed_dataset(
             spark, "dog_runs"
         )
 
@@ -387,7 +566,11 @@ def main():
             spark, "census"
         )
 
-        # Load the official geographic reference.
+        complaints = load_processed_dataset(
+            spark, "311_complaints"
+        )
+
+        # Load the official NYC geographic reference dataset.
         nyc_zctas = load_json_dataset(
             spark, "nyc_zctas"
         )
@@ -395,39 +578,46 @@ def main():
         # Prepare each dataset for ZIP-level integration.
         nyc_zctas = prepare_nyc_zctas(nyc_zctas)
 
-        licensing = aggregate_dog_licensing(licensing)
+        aggregated_licensing = aggregate_dog_licensing(
+            dog_licensing
+        )
 
-        facilities = aggregate_dog_facilities(facilities)
+        aggregated_facilities = aggregate_dog_facilities(
+            dog_runs
+        )
+
+        aggregated_complaints = aggregate_311_complaints(
+            complaints
+        )
 
         census = prepare_census(census)
 
-        # Join the datasets and calculate preliminary metrics.
+        # Combine all datasets using our geographic reference.
         integrated = join_datasets(
             nyc_zctas,
-            licensing,
-            facilities,
-            census
+            aggregated_licensing,
+            aggregated_facilities,
+            census,
+            aggregated_complaints
         )
 
         integrated = calculate_initial_metrics(integrated)
 
-        # Cache the small integrated dataset since we will
-        # use it multiple times for validation and export.
-        integrated = integrated.cache()
+        # Cache the integrated data since we use it for
+        # validation, inspection, and multiple output formats.
+        integrated.cache()
 
         validate_integrated_dataset(
             integrated,
             nyc_zctas.count()
         )
 
-        print("\nFinal integrated schema:")
+        print("\nFinal integrated dataset schema:")
         integrated.printSchema()
 
         save_integrated_dataset(integrated)
 
         integrated.unpersist()
-
-        print("\nData aggregation completed successfully!")
 
     finally:
         spark.stop()

@@ -209,13 +209,15 @@ def main():
             RAW_DIR / "census" / "acs_2024.csv"
         )
 
+        complaints = load_json_dataset(spark, "311/2024")
+
         # Store our datasets so we can profile them in a loop.
         datasets = {
             "dog_licensing": dog_licensing,
             "dog_runs": dog_runs,
-            "census": census
+            "census": census,
+            "311_complaints": complaints
         }
-
         report = {}
 
         # Run the same profiling steps for each dataset.
