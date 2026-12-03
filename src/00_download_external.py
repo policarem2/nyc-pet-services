@@ -112,8 +112,20 @@ def download_bulk_csv(dataset_id, dataset_name):
 
 def download_census_data(year=2024):
     """Download population, household counts and income from the ACS."""
+
+    output_dir = RAW_DIR / "census"
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    output_file = output_dir / f"acs_{year}.csv"
+    temp_file = output_dir / f"acs_{year}.csv.part"
+
+    # Check for existing files before requesting an API key.
+    if output_file.exists() or temp_file.exists():
+        raise FileExistsError("Census download files already exist.")
+
     # Keep the API key outside the source code and Git repository.
     api_key = os.getenv("CENSUS_API_KEY")
+
     if not api_key:
         raise ValueError("CENSUS_API_KEY is not configured.")
 
@@ -126,22 +138,22 @@ def download_census_data(year=2024):
         "for": "zip code tabulation area:*",
         "key": api_key
     }
-    output_dir = RAW_DIR / "census"
-    output_dir.mkdir(parents=True, exist_ok=True)
-    output_file = output_dir / f"acs_{year}.csv"
-    temp_file = output_dir / f"acs_{year}.csv.part"
-
-    if output_file.exists() or temp_file.exists():
-        raise FileExistsError("Census download files already exist.")
 
     print("Requesting Census demographic data...")
+
     response = requests.get(url, params=params, timeout=120)
+
     if response.status_code != 200:
-        raise RuntimeError(f"Census API returned HTTP {response.status_code}")
+        raise RuntimeError(
+            f"Census API returned HTTP {response.status_code}"
+        )
+
     try:
         records = response.json()
     except ValueError:
-        raise RuntimeError("Census did not return JSON. Check API key activation.") from None
+        raise RuntimeError(
+            "Census did not return JSON. Check API key activation."
+        ) from None
 
     # The first row contains column names, so we can write the response
     # directly to CSV and leave the cleaning for Spark.
@@ -150,8 +162,10 @@ def download_census_data(year=2024):
         writer.writerows(records)
 
     temp_file.rename(output_file)
+
     print(f"Census: {len(records) - 1:,} records downloaded")
     print(f"Download complete: {output_file}")
+
     return output_file
 
 
@@ -305,10 +319,70 @@ def download_nyc_zctas():
         batch_size=500
     )
 
+def download_dog_licensing():
+    """Download NYC dog licensing records."""
+
+    return download_dataset(
+        url=f"{BASE_URL}/nu7n-tubp.json",
+        dataset_name="dog_licensing",
+        order_by=":id",
+        batch_size=BATCH_SIZE
+    )
+
+
+def download_dog_runs():
+    """Download NYC public dog facility records."""
+
+    return download_dataset(
+        url=f"{BASE_URL}/hxx3-bwgv.json",
+        dataset_name="dog_runs",
+        order_by="objectid",
+        batch_size=20
+    )
 
 def main():
-    # Start with a small test before downloading full years.
-    download_311_year(2025, max_records=5000)
+    """Acquire the API datasets used in our final analysis."""
+
+    print("\nNYC Pet Services - Data Acquisition")
+
+    # Download each dataset separately so existing raw
+    # data is protected from accidental overwrites.
+    datasets = [
+        ("Dog licensing", download_dog_licensing),
+        ("Dog runs", download_dog_runs),
+        ("Census demographics", download_census_data),
+        ("NYC ZCTA boundaries", download_nyc_zctas),
+        ("2024 animal-related complaints", download_311_year)
+    ]
+
+    for dataset_name, download_function in datasets:
+
+        print(f"\nProcessing: {dataset_name}")
+
+        try:
+            if dataset_name == "2024 animal-related complaints":
+                download_function(2024)
+            else:
+                download_function()
+
+        except FileExistsError as error:
+            print(f"Skipped: {error}")
+            print("Existing files were preserved.")
+
+    # OSM is acquired separately using a local PBF extract
+    # because our Overpass API requests were unsuccessful.
+    print("\nOpenStreetMap acquisition:")
+    print("Download the New York State PBF from:")
+    print(
+        "https://download.geofabrik.de/"
+        "north-america/us/new-york.html"
+    )
+    print("Place the PBF file in data/raw/osm/")
+    print("Our analysis used new-york-261201.osm.pbf")
+    print("Then run: python src/01_extract_osm.py")
+
+    print("\nAPI acquisition workflow finished.")
+    print("Verify all raw datasets before running profiling.")
 
 
 if __name__ == "__main__":

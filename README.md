@@ -2,107 +2,84 @@
 
 ## Project Overview
 
-This project explores the relationship between pet ownership demand, demographic characteristics, and pet service availability across New York City.
+This project explores the relationship between dog licensing demand, demographic characteristics and pet service availability across New York City. Our goal is to identify areas that may benefit from additional veterinary clinics, pet stores or grooming services.
 
-Our goal is to identify geographic areas that may benefit from additional pet-related services, including veterinary clinics, groomers, pet stores, and dog recreation facilities.
+We use public datasets, Spark-based data processing, MongoDB geospatial queries and machine learning to identify potential service gaps. Our results are exploratory indicators, not predictions of business profitability.
 
-We are using distributed data processing to collect, clean, integrate, and analyze multiple public datasets, ultimately producing geographic demand indicators and interactive visualizations.
-
-## Project Objectives
-
-- Analyze dog licensing records as an indicator of pet ownership demand.
-- Examine the distribution of pet services and recreational facilities.
-- Incorporate population, household, and income estimates.
-- Identify potential gaps between demand and service availability.
-- Evaluate geographic proximity to pet services.
-- Identify neighborhood patterns using clustering.
-- Evaluate Spark performance across different processing configurations.
-- Present our findings through Tableau visualizations.
+Developed by Madison Policare and Kat Wongsrisoontorn for the Big Data course at NYU Tandon School of Engineering.
 
 ## Technology Stack
 
 | Technology | Purpose |
 |---|---|
-| Python | Data acquisition and pipeline development |
-| PySpark | Distributed data processing |
-| Spark SQL | Data transformations, aggregation, and joins |
-| Spark MLlib | K-means clustering (planned) |
-| Parquet | Efficient intermediate data storage |
-| MongoDB | Geospatial analysis (planned) |
-| Tableau | Interactive visualizations |
+| Python, requests, Osmium | Data acquisition and extraction |
+| PySpark and Spark SQL | Profiling, cleaning, aggregation, joins and rankings |
+| Parquet | Typed, column-oriented data storage |
+| MongoDB and PyMongo | Indexed geospatial queries |
+| Spark MLlib | K-means clustering and evaluation |
+| Tableau | Geographic and analytical visualizations |
 | Git/GitHub | Version control and collaboration |
 
 ## Data Sources
 
-| Dataset | Source | Status |
-|---|---|---|
-| NYC Dog Licensing | NYC Open Data | Downloaded and processed |
-| NYC Dog Runs | NYC Open Data | Downloaded and processed |
-| ACS 2024 Five-Year Estimates | U.S. Census Bureau | Downloaded and processed |
-| NYC ZIP Code Tabulation Areas | NYC Open Data | Downloaded and integrated |
-| NYC 311 Service Requests | NYC Open Data | In progress |
-| Pet Service Locations | OpenStreetMap | In progress |
+| Dataset | Original records | Source |
+|---|---:|---|
+| Dog licensing | 819,323 | [NYC Open Data](https://data.cityofnewyork.us/d/nu7n-tubp) |
+| Dog recreation facilities | 95 | [NYC Open Data](https://data.cityofnewyork.us/d/hxx3-bwgv) |
+| ACS 2024 five-year estimates | 33,772 | [Census API](https://api.census.gov/data/2024/acs/acs5) |
+| ZCTA boundaries | 221 | [NYC Open Data](https://data.cityofnewyork.us/d/35j5-n34v) |
+| Animal-related 311 complaints, 2024 | 42,832 | [NYC Open Data](https://data.cityofnewyork.us/d/erm2-nwe9) |
+| Pet service locations | 509 | [Geofabrik New York extract](https://download.geofabrik.de/north-america/us/new-york.html) |
+| **Total** | **896,752** | |
 
-### Dataset Links
-
-- [NYC Dog Licensing Dataset](https://data.cityofnewyork.us/d/nu7n-tubp)
-- [NYC Dog Runs](https://data.cityofnewyork.us/d/hxx3-bwgv)
-- [NYC ZIP Code Tabulation Areas](https://data.cityofnewyork.us/d/35j5-n34v)
-- [NYC 311 Service Requests — 2010–2019](https://data.cityofnewyork.us/d/76ig-c548)
-- [NYC 311 Service Requests — 2020–Present](https://data.cityofnewyork.us/d/erm2-nwe9)
-- [U.S. Census Bureau API](https://www.census.gov/data/developers.html)
-- [OpenStreetMap](https://www.openstreetmap.org/)
+OpenStreetMap data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The original OSM snapshot was dated December 1, 2026. Counts above describe the original analytical inputs, excluding test downloads and the full OSM PBF.
 
 ## Repository Structure
 
-```
+```text
 nyc-pet-services/
-│
 ├── src/
 │   ├── 00_download_external.py
+│   ├── 01_extract_osm.py
 │   ├── ingest_profile.py
 │   ├── 02_clean_data.py
+│   ├── 03_aggregate_join.py
+│   ├── 04_geospatial_analysis.py
+│   ├── 05_service_metrics.py
+│   ├── 06_service_rankings.py
+│   ├── 07_clustering.py
+│   ├── 08_benchmarking.py
+│   ├── explore_311.py
+│   ├── explore_osm.py
 │   ├── explore_licensing.py
-│   ├── explore_active_licenses.py
-│   └── 03_aggregate_join.py
-│
-├── data/
+│   └── explore_active_licenses.py
+├── data/                 # Generated locally; not committed
 │   ├── raw/
 │   ├── processed/
 │   └── final/
-│
 ├── reports/
-│   └── profile_report.json
-│
+│   ├── profile_report.json
+│   └── benchmark_results.csv
+├── tableau/              # Shared analytical CSV files
 ├── docs/
 ├── notebooks/
-├── tableau/
 ├── requirements.txt
 ├── .gitignore
 └── README.md
 ```
 
-The data directories are generated locally by the pipeline and are not committed to GitHub. This prevents large raw datasets and generated output files from unnecessarily increasing the repository size.
-
 ## Environment Setup
 
-### 1. Clone the repository
+Development used Python 3.12, Java 17, Spark 4.3.0 and a local MongoDB server. Run commands from the repository root.
 
 ```bash
 git clone https://github.com/policarem2/nyc-pet-services.git
 cd nyc-pet-services
 ```
 
-If the repository has already been cloned:
+For an existing clone, switch to `main` and pull the latest changes.
 
-```bash
-git switch main
-git pull origin main
-```
-
-### 2. Create a virtual environment
-
-Python 3.12 and Java 17 were used during initial development.
+### Python environment
 
 Windows PowerShell:
 
@@ -111,82 +88,52 @@ python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-macOS/Linux:
+macOS/Linux (use Python 3.12):
 
 ```bash
-python3 -m venv .venv
+python3.12 -m venv .venv
 source .venv/bin/activate
 ```
 
-### 3. Install dependencies
+Install dependencies and verify versions:
 
 ```bash
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-```
-
-### 4. Verify Python and Java
-
-```bash
 python --version
 java -version
 ```
 
-PySpark requires a compatible Java installation.
+### Windows Spark configuration
 
-### Windows Spark Configuration
-
-During development, we encountered an issue where Spark could read datasets but could not successfully write Parquet files because the Hadoop native library was not being loaded.
-
-For Windows environments using native Hadoop binaries, verify that `HADOOP_HOME` points to the Hadoop installation and that its `bin` directory is included in `PATH`.
-
-Example configuration for an installation located at `C:\hadoop`:
+Our Windows environment required compatible Hadoop native binaries to write Parquet successfully. For an existing installation at `C:\hadoop`:
 
 ```powershell
 $env:HADOOP_HOME = "C:\hadoop"
 $env:Path = "$env:HADOOP_HOME\bin;$env:Path"
-```
-
-The Hadoop binaries must be compatible with the Hadoop version used by Spark.
-
-To explicitly configure Spark to use the project's Python environment:
-
-```powershell
 $env:PYSPARK_PYTHON = (Get-Command python).Source
 $env:PYSPARK_DRIVER_PYTHON = (Get-Command python).Source
 ```
 
-These PowerShell environment settings apply to the current terminal session unless configured permanently.
+The Hadoop binaries must match the Hadoop version used by Spark (3.5.0 in our development environment). These settings apply to the current terminal session. An old Anaconda startup error remained in our environment but did not prevent the tested jobs from completing.
+
+### MongoDB
+
+Install and start a local MongoDB server before running the geospatial stage. The script uses `mongodb://localhost:27017/` and the database `nyc_pet_services`.
+
+Verify the connection:
+
+```bash
+python -c "from pymongo import MongoClient; print(MongoClient('mongodb://localhost:27017/', serverSelectionTimeoutMS=5000).admin.command('ping'))"
+```
 
 ## Running the Pipeline
 
-All commands should be executed from the repository's root directory with the virtual environment activated.
+The committed Tableau CSVs can be used directly without installing Spark, MongoDB or downloading raw data. The following steps are for reproducing the backend.
 
-### Stage 1: Data Acquisition
+### 1. Acquire API datasets
 
-File: `src/00_download_external.py`
-
-This script contains functions for downloading external datasets.
-
-Large datasets are downloaded in batches to avoid loading the entire API response into memory. The resulting files can then be processed using Spark.
-
-The acquisition script is still being developed, so individual download functions can currently be executed independently.
-
-#### Download dog licensing records
-
-```bash
-python -c "import runpy; m = runpy.run_path('src/00_download_external.py'); m['download_dataset'](url=m['BASE_URL'] + '/nu7n-tubp.json', dataset_name='dog_licensing', order_by=':id')"
-```
-
-#### Download dog recreation facilities
-
-```bash
-python -c "import runpy; m = runpy.run_path('src/00_download_external.py'); m['download_dataset'](url=m['BASE_URL'] + '/hxx3-bwgv.json', dataset_name='dog_runs', order_by='objectid')"
-```
-
-#### Download Census demographic data
-
-A Census API key is required for our current download function.
+A Census API key is required when downloading a new Census CSV. Request a key from the [Census Bureau](https://api.census.gov/data/key_signup.html) and set it in your terminal.
 
 Windows PowerShell:
 
@@ -200,397 +147,258 @@ macOS/Linux:
 export CENSUS_API_KEY="YOUR_API_KEY"
 ```
 
-Run the download function:
+Never commit API keys.
 
 ```bash
-python -c "import runpy; m = runpy.run_path('src/00_download_external.py'); m['download_census_data'](2024)"
+python src/00_download_external.py
 ```
 
-API keys should never be committed to the repository.
+The script downloads licensing, dog runs, Census, ZCTA boundaries and filtered 2024 animal-related 311 complaints. Licensing is downloaded in batches of 50,000 and 311 in batches of 2,000. The 311 query filters exact complaint types and descriptors at the source instead of downloading the full historical dataset.
 
-#### Download NYC geographic boundaries
+Existing nonempty download directories and Census files are preserved. An interrupted download may also be skipped, so inspect partial files before restarting. Live datasets may change and produce different counts.
+
+### 2. Extract OpenStreetMap services
+
+Overpass requests were unsuccessful, so we switched to a local Geofabrik PBF extract.
+
+Download the New York State PBF from the [Geofabrik download page](https://download.geofabrik.de/north-america/us/new-york.html) and place it in `data/raw/osm/`.
+
+Our original file was `new-york-261201.osm.pbf` (approximately 476 MiB). If that dated snapshot is unavailable, update `OSM_FILE` in `src/01_extract_osm.py` to match the downloaded filename. A newer snapshot will not necessarily reproduce the original results.
 
 ```bash
-python -c "import runpy; m = runpy.run_path('src/00_download_external.py'); m['download_nyc_zctas']()"
+python src/01_extract_osm.py
 ```
 
-Existing nonempty download directories are protected against accidental overwrites. Datasets that have already been downloaded do not need to be downloaded again.
+The script scans OSM elements using Osmium, filters relevant service tags and geographic bounds, and writes `data/raw/osm_pet_services/pet_services.json`. It preserves nodes and ways, approximates way locations using bounding-box midpoints and skips relations. Existing extracted output is protected from overwrites.
 
-### Stage 2: Data Ingestion and Profiling
+### 3. Run the analytical stages
 
-File: `src/ingest_profile.py`
+Execute these commands in order after acquiring the raw data and starting MongoDB:
 
 ```bash
 python src/ingest_profile.py
-```
-
-This stage loads the raw datasets into Spark DataFrames and examines:
-
-- Record counts
-- Column counts
-- Data types and schemas
-- Spark partitions
-- Missing values
-- Exact duplicate records
-- Sample records
-
-Profiling results are saved to:
-
-```
-reports/profile_report.json
-```
-
-### Initial Profiling Results
-
-| Dataset | Raw records | Exact duplicate records |
-|---|---:|---:|
-| Dog licensing | 819,323 | 41,300 |
-| Dog recreation facilities | 95 | 0 |
-| Census demographics | 33,772 | 0 |
-| Total | 853,190 | 41,300 |
-
-The NYC geographic reference was acquired after this initial profiling stage and contains an additional 221 records.
-
-### Stage 3: Data Cleaning
-
-File: `src/02_clean_data.py`
-
-```bash
 python src/02_clean_data.py
-```
-
-This stage prepares the datasets for analysis by:
-
-- Removing exact duplicate records.
-- Standardizing ZIP codes.
-- Renaming columns for readability.
-- Converting dates and numerical values to appropriate data types.
-- Handling invalid or missing values.
-- Filtering dog recreation facilities by active status.
-- Preserving geographic information for later spatial analysis.
-
-Cleaned datasets are stored in Parquet format to preserve their schemas and allow efficient Spark processing.
-
-### Cleaning Results
-
-| Dataset | Raw records | Cleaned records |
-|---|---:|---:|
-| Dog licensing | 819,323 | 777,627 |
-| Dog recreation facilities | 95 | 95 |
-| Census demographics | 33,772 | 33,772 |
-| Total | 853,190 | 811,494 |
-
-An additional 396 licensing records were removed after duplicate removal because their ZIP codes were missing or invalid.
-
-There are also 14 active dog recreation facilities without valid ZIP codes. These records have been preserved for potential geographic recovery later in the project.
-
-### Stage 4: Exploratory Licensing Analysis
-
-Before aggregating the licensing dataset, we examined its historical coverage and investigated potential repetitions across extraction years.
-
-```bash
-python src/explore_licensing.py
-```
-
-This script examines:
-
-- Licensing issue and expiration date ranges.
-- Records by issue year.
-- Records by extraction year.
-- Distinct ZIP codes.
-- Missing licensing dates.
-- ZIP codes with the highest historical licensing counts.
-
-The licensing dataset contains records issued between September 2014 and December 2025.
-
-To inspect active licensing records:
-
-```bash
-python src/explore_active_licenses.py
-```
-
-We selected December 31, 2024, as our initial reference date to align the licensing analysis more closely with our 2024 Census demographic estimates.
-
-A licensing record is considered active for this analysis when its issue date is on or before the reference date and its expiration date is on or after the reference date.
-
-### Active Licensing Results
-
-| Processing step | Records |
-|---|---:|
-| Cleaned historical licensing records | 777,627 |
-| Records valid on December 31, 2024 | 148,541 |
-| Repeated records across extraction years | 74,694 |
-| Distinct active licensing records | 73,847 |
-| Records within the NYC study area | 73,540 |
-
-Repeated records were identified by comparing licensing fields while excluding the extraction year.
-
-This was an important preprocessing step because approximately half of the initially selected active records were repetitions under this comparison.
-
-The dataset does not provide a unique dog identifier, so these counts are treated as licensing demand indicators rather than exact dog population estimates.
-
-### Stage 5: Aggregation and Integration
-
-File: `src/03_aggregate_join.py`
-
-```bash
 python src/03_aggregate_join.py
+python src/04_geospatial_analysis.py
+python src/05_service_metrics.py
+python src/06_service_rankings.py
+python src/07_clustering.py
+python src/08_benchmarking.py
 ```
 
-This stage combines our cleaned datasets into one geographic dataset with one row per NYC ZCTA.
-
-The NYC geographic reference serves as the foundation of our analysis.
-
-We use Spark to:
-
-- Filter active licensing records.
-- Remove repeated licensing records across extraction years.
-- Aggregate licensing records by ZIP code.
-- Aggregate dog recreation facilities by ZIP code.
-- Prepare Census demographic estimates.
-- Join datasets using geographic identifiers.
-- Calculate preliminary normalized demand metrics.
-- Validate geographic uniqueness and record counts.
-- Export the integrated dataset.
-
-Left joins preserve all geographic areas in our NYC reference, including areas without matching licensing or facility records.
-
-Left anti joins are used to identify geographic keys outside our study area.
-
-### Integrated Dataset Results
-
-As of December 2, 2026:
-
-| Metric | Result |
-|---|---:|
-| NYC ZCTAs | 221 |
-| Distinct active licensing records | 73,540 |
-| Matched dog recreation facilities | 81 |
-| Integrated columns | 14 |
-| Missing population estimates | 0 |
-| Missing household estimates | 0 |
-| Missing income estimates | 30 |
-| Zero-population ZCTAs | 27 |
-
-Both Parquet and CSV exports have been successfully generated and verified.
-
-## Integrated Dataset Data Dictionary
-
-| Column | Description |
+| Stage | Purpose |
 |---|---|
-| `zipcode` | Five-digit geographic identifier |
-| `land_area` | Land area from the ZCTA reference |
-| `water_area` | Water area from the ZCTA reference |
-| `latitude` | Geographic center latitude |
-| `longitude` | Geographic center longitude |
-| `internal_latitude` | Internal geographic point latitude |
-| `internal_longitude` | Internal geographic point longitude |
-| `active_license_records` | Distinct licensing records valid on the reference date |
-| `dog_facility_count` | Distinct matched dog recreation facilities |
-| `population` | ACS population estimate |
-| `households` | ACS household estimate |
-| `median_household_income` | ACS median household income estimate |
-| `licenses_per_1000_residents` | Population-normalized licensing demand |
-| `facilities_per_1000_licenses` | Facility availability relative to licensing demand |
+| Profiling | Inspect schemas, counts, partitions, nulls and duplicates across six sources |
+| Cleaning | Standardize ZIP codes, cast values, remove duplicates and write Parquet |
+| Integration | Aggregate licensing, facilities and complaints; join demographics to ZCTAs |
+| Geospatial | Assign OSM services to ZCTAs and calculate nearest-service distances |
+| Metrics | Calculate normalized service availability and analytical eligibility |
+| Rankings | Calculate separate opportunity scores for vets, stores and groomers |
+| Clustering | Standardize features, compare K-means models and export cluster assignments |
+| Benchmarking | Compare cached Spark aggregation across input sizes and thread counts |
 
-## Inspecting the Data
+The exploration scripts document earlier investigations and are not required for the main pipeline. The analytical scripts overwrite their generated output datasets. MongoDB imports use upserts; if source data changes, use a clean project database to avoid stale records.
 
-The following commands can be used to inspect individual datasets without modifying them.
+## Results
 
-### Inspect the saved profiling report
+### Data quality and integration
 
-Windows PowerShell:
+| Dataset | Raw records | Cleaned records | Exact duplicate excess |
+|---|---:|---:|---:|
+| Dog licensing | 819,323 | 777,627 | 41,300 |
+| Dog runs | 95 | 95 | 0 |
+| Census | 33,772 | 33,772 | 0 |
+| 311 complaints | 42,832 | 42,832 | 0 |
+| OSM services | 509 | 509 | 0 |
+| ZCTA boundaries | 221 | 221 in study frame | 0 |
 
-```powershell
-Get-Content reports/profile_report.json
+OSM profiling excludes the nested `tags` field. An additional 396 licensing records were removed for invalid or missing ZIPs. Fourteen dog facilities lacked valid ZIPs and were excluded from ZIP-level facility counts.
+
+Licensing records were filtered to those active on December 31, 2024. We removed matching records while excluding `extract_year` from the comparison.
+
+| Licensing stage | Records |
+|---|---:|
+| Cleaned historical records | 777,627 |
+| Active on reference date | 148,541 |
+| Distinct active records | 73,847 |
+| Matched to study frame | 73,540 |
+
+The integrated dataset contains 221 geographic areas, 22 columns, 81 matched dog facilities and 42,358 animal-related complaints. There are 30 missing income estimates and 27 zero-population areas.
+
+### Geospatial analysis
+
+MongoDB uses `2dsphere` indexes, `$geoIntersects` for spatial assignment and `$geoNear` for nearest-service searches. We recovered 243 of 254 missing or invalid OSM ZIPs and assigned 466 of 509 service records to the study frame. All 509 records remain available for proximity searches.
+
+| Service | Assigned records | Mean nearest distance (km) | Eligible areas with no mapped local service |
+|---|---:|---:|---:|
+| Veterinary | 192 | 1.469 | 102 |
+| Pet store | 160 | 1.541 | 89 |
+| Grooming | 114 | 2.159 | 118 |
+
+Distances are unweighted averages across all 221 areas. Availability-gap counts refer to the 176 eligible areas. All 663 nearest-service searches returned results.
+
+### Opportunity rankings
+
+Rankings require positive population, at least 50 active licensing records and inclusion in the study scope. ZIP 07305 (Jersey City) is explicitly excluded. All 221 areas remain in the comprehensive exports, but only 176 receive rankings and clusters.
+
+For each service type, Spark `percent_rank()` calculates relative demand (licensing count), scarcity (low services per 1,000 licenses) and proximity disadvantage (greater nearest-service distance).
+
+```text
+Opportunity score = 100 × (demand + scarcity + proximity) / 3
 ```
 
-macOS/Linux:
+Spark `rank()` orders scores from highest to lowest, retaining ties.
 
-```bash
-cat reports/profile_report.json
-```
+| Service | Highest-ranked ZIP | Score |
+|---|---|---:|
+| Veterinary | 10473 | 66.48 |
+| Pet store | 10465 | 69.71 |
+| Grooming | 10463 | 68.00 |
 
-### Inspect a cleaned dataset
+Grooming has the largest mapped availability gap and greatest mean nearest-service distance. ZIPs 10473, 10465, 10312 and 10467 appear in the top ten across all three rankings.
 
-```bash
-python -c "import sys; sys.path.insert(0, 'src'); from ingest_profile import create_spark_session; spark = create_spark_session(); df = spark.read.parquet('data/processed/dog_licensing'); print('Records:', df.count()); df.printSchema(); df.show(10); spark.stop()"
-```
+### K-means clustering
 
-The dataset path can be replaced with:
+We use six standardized features: active licensing records, median household income, total services per 1,000 licenses and the three nearest-service distances. Models use a fixed random seed of 42 and are evaluated using silhouette scores with squared Euclidean distance.
 
-```
-data/processed/dog_runs
-data/processed/census
-```
+| k | Silhouette score |
+|---:|---:|
+| 2 | 0.4990 |
+| 3 | 0.4243 |
+| 4 | 0.3785 |
+| 5 | 0.3716 |
 
-### Inspect the NYC geographic reference
+The two-cluster model achieved the highest score among the tested configurations.
 
-```bash
-python -c "import sys; sys.path.insert(0, 'src'); from ingest_profile import create_spark_session, load_json_dataset; spark = create_spark_session(); df = load_json_dataset(spark, 'nyc_zctas'); print('Records:', df.count()); df.printSchema(); spark.stop()"
-```
+| Cluster characteristic | Cluster 0 | Cluster 1 |
+|---|---:|---:|
+| Areas | 104 | 72 |
+| Mean active licensing records | 544.13 | 232.85 |
+| Mean median household income | $114,073.47 | $70,199.51 |
+| Mean services per 1,000 licenses | 7.88 | 1.09 |
+| Mean nearest vet (km) | 0.68 | 2.51 |
+| Mean nearest pet store (km) | 0.77 | 2.51 |
+| Mean nearest groomer (km) | 1.18 | 3.76 |
 
-### Inspect the integrated dataset
+Cluster 0 has higher licensing counts and better mapped service access. Cluster 1 has lower mapped availability and longer nearest-service distances. These are descriptive groups, not predictions or evidence of causation.
 
-```bash
-python -c "import sys; sys.path.insert(0, 'src'); from ingest_profile import create_spark_session; spark = create_spark_session(); df = spark.read.parquet('data/final/nyc_zip_integrated'); print('Records:', df.count()); print('Columns:', len(df.columns)); df.printSchema(); df.show(20, truncate=False); spark.stop()"
-```
+### Spark performance benchmarking
 
-Expected dimensions for the current integrated dataset:
+We benchmarked a ZIP-level aggregation (record count, distinct breeds and average birth year) followed by sorting and collecting the small result. Each configuration uses 16 input partitions, cached input, one warm-up and three timed runs.
 
-```
-Records: 221
-Columns: 14
-```
+| Approximate input size | 1 thread | 4 threads | Speedup |
+|---|---:|---:|---:|
+| 100,000 | 1.3260 s | 0.6482 s | 2.05× |
+| 400,000 | 1.3922 s | 0.6648 s | 2.09× |
+| 777,627 | 1.6227 s | 0.7044 s | 2.30× |
 
-### View the ZIP codes with the highest licensing demand
-
-```bash
-python -c "import sys; sys.path.insert(0, 'src'); from ingest_profile import create_spark_session; spark = create_spark_session(); df = spark.read.parquet('data/final/nyc_zip_integrated'); df.select('zipcode', 'active_license_records', 'population', 'dog_facility_count').orderBy('active_license_records', ascending=False).show(20); spark.stop()"
-```
-
-### View population-normalized licensing demand
-
-```bash
-python -c "import sys; sys.path.insert(0, 'src'); from ingest_profile import create_spark_session; spark = create_spark_session(); df = spark.read.parquet('data/final/nyc_zip_integrated'); df.filter('population > 0').select('zipcode', 'active_license_records', 'population', 'licenses_per_1000_residents').orderBy('licenses_per_1000_residents', ascending=False).show(20); spark.stop()"
-```
-
-Very small populations may produce unusually high normalized rates. These results should be interpreted carefully.
-
-### Identify areas with licensing demand but no matched dog facilities
-
-```bash
-python -c "import sys; sys.path.insert(0, 'src'); from ingest_profile import create_spark_session; spark = create_spark_session(); df = spark.read.parquet('data/final/nyc_zip_integrated'); df.filter('active_license_records > 0 AND dog_facility_count = 0').select('zipcode', 'active_license_records', 'population').orderBy('active_license_records', ascending=False).show(20); spark.stop()"
-```
-
-These results indicate potential areas for further investigation, not confirmed service shortages.
+Four threads reduced full-dataset execution time by approximately 56.6%. The smaller samples differed slightly between sessions (100,245 vs. 99,943 and 400,782 vs. 400,489 records), so those comparisons are approximate. These measurements demonstrate local parallel processing performance, not end-to-end or multi-machine scalability.
 
 ## Output Files
 
-| Path | Purpose |
+| Path | Contents |
 |---|---|
-| `reports/profile_report.json` | Initial dataset profiling results |
-| `data/processed/dog_licensing/` | Cleaned licensing records |
-| `data/processed/dog_runs/` | Cleaned recreation facility records |
-| `data/processed/census/` | Cleaned Census demographics |
-| `data/final/nyc_zip_integrated/` | Integrated Parquet dataset |
-| `data/final/nyc_zip_preliminary_csv/` | Preliminary Tableau CSV export |
+| `reports/profile_report.json` | Consolidated profiling results |
+| `reports/benchmark_results.csv` | Six benchmark configurations and individual timings |
+| `data/processed/` | Five cleaned Parquet datasets |
+| `data/final/nyc_zip_integrated/` | 221 × 22 integrated Parquet |
+| `data/final/osm_services_assigned/` | 509 × 13 spatial service records |
+| `data/final/service_proximity/` | 221 × 10 proximity dataset |
+| `data/final/nyc_service_metrics/` | 221 × 52 analytical metrics |
+| `data/final/nyc_service_rankings/` | 176 × 65 ranked areas |
+| `data/final/nyc_clustered_areas/` | 176 × 66 clustered areas |
+| `tableau/nyc_zip_preliminary.csv` | 221 × 22 preliminary integration |
+| `tableau/nyc_service_metrics.csv` | 221 × 52 service metrics |
+| `tableau/nyc_service_rankings.csv` | 221 × 65 comprehensive rankings |
+| `tableau/nyc_clustered_areas.csv` | 221 × 66 comprehensive final dataset |
+| `tableau/cluster_summary.csv` | 2 × 8 cluster summary |
 
-Spark writes datasets into directories containing one or more part files. The preliminary CSV export is intentionally reduced to a single partition because the integrated dataset is small.
+## Data Dictionary
+
+The final comprehensive dataset extends the integrated data with proximity, availability, eligibility, rankings and cluster assignments. Related fields are grouped below.
+
+| Field or field family | Description |
+|---|---|
+| `zipcode` | Five-digit ZCTA identifier, stored as a string |
+| `land_area`, `water_area` | Geographic area measurements from the source |
+| `latitude`, `longitude` | Geographic center coordinates |
+| `internal_latitude`, `internal_longitude` | Internal point used for proximity searches |
+| `active_license_records` | Distinct active licensing records at the reference date |
+| `dog_facility_count` | Matched active dog recreation facilities |
+| `population`, `households`, `median_household_income` | ACS demographic estimates |
+| `animal_complaint_count` | Total matched animal-related 311 complaints |
+| `animal_welfare_complaints`, `dog_community_complaints`, `facility_complaints`, `animal_sanitation_complaints`, `general_animal_complaints` | Complaint category counts |
+| `licenses_per_1000_residents` | Licensing records per 1,000 residents |
+| `facilities_per_1000_licenses` | Dog facilities per 1,000 active licensing records |
+| `complaints_per_1000_residents`, `complaints_per_1000_licenses` | Normalized complaint rates |
+| Service count fields | Mapped veterinary, pet store, grooming and combined service counts |
+| `nearest_<service>_km`, `nearest_<service>_name`, `nearest_<service>_id` | Nearest mapped service distance, name and identifier |
+| `<service>_per_1000_licenses`, `<service>_per_10000_residents` | Normalized service availability |
+| `<service>_availability_gap` | 1 when licensing records are positive and no local service is mapped |
+| `within_study_scope`, `residential_area`, `sufficient_license_records` | Eligibility criteria |
+| `ranking_eligible`, `eligibility_status` | Eligibility flag and reason |
+| `demand_percentile` | Relative licensing demand |
+| Service-specific scarcity and proximity percentiles | Relative availability and accessibility disadvantage |
+| Service-specific opportunity scores and ranks | Combined relative opportunity indicators |
+| `cluster` | K-means cluster assignment (0 or 1) |
+
+Service field families refer to veterinary, pet_store and grooming; combined availability metrics also use total_pet_service. Rates with nonpositive denominators remain null. Excluded areas have blank ranking and cluster values in the comprehensive CSV.
 
 ## Working with Tableau
 
-The preliminary CSV is available after running the aggregation pipeline.
+Use `tableau/nyc_clustered_areas.csv` as the primary visualization dataset. It already contains the integrated demographics, licensing, complaints, service metrics, rankings and cluster assignments. No backend setup is needed to use the committed exports.
 
-To locate and rename the generated CSV in Windows PowerShell:
+1. Connect to the CSV using Tableau's Text File option.
+2. Treat `zipcode` as a string and geographic identifier, not a numerical measure.
+3. Use the provided latitude and longitude for geographic point maps.
+4. Filter `ranking_eligible = 1` for ranking and cluster comparisons.
+5. Keep missing estimates and excluded rankings distinct from zero values.
+
+Suggested visualizations include licensing demand maps, service availability gaps, top-ranked areas by service type, cluster comparisons and the benchmark timing comparison.
+
+To refresh the primary CSV after rerunning the pipeline in PowerShell:
 
 ```powershell
-$csv = Get-ChildItem data/final/nyc_zip_preliminary_csv -Filter "*.csv"
-
-Copy-Item $csv.FullName "data/final/nyc_zip_preliminary.csv"
+$csv = Get-ChildItem data/final/nyc_clustered_areas_csv -Filter "part-*.csv"
+Copy-Item $csv.FullName tableau/nyc_clustered_areas.csv -Force
+(Import-Csv tableau/nyc_clustered_areas.csv).Count
 ```
 
-Verify the number of records:
+The original export contains 221 rows. Spark writes CSV and Parquet outputs as directories containing part files; small CSV exports are coalesced to one partition.
 
-```powershell
-(Import-Csv "data/final/nyc_zip_preliminary.csv").Count
-```
+## Big Data Course Connections
 
-Expected result:
-
-```
-221
-```
-
-For visualization development, the CSV can also be shared directly without requiring the entire backend environment or raw datasets.
-
-When importing into Tableau:
-
-1. Connect to the CSV using the Text File option.
-2. Ensure `zipcode` is treated as a string or geographic identifier rather than a numerical measure.
-3. Assign latitude and longitude to their appropriate geographic roles.
-4. Review missing values before creating calculated fields.
-5. Treat the current dataset as preliminary.
-
-### Potential Visualizations
-
-- Geographic distribution of active licensing records.
-- Licensing demand per 1,000 residents.
-- Distribution of dog recreation facilities.
-- Comparison of licensing demand and facility availability.
-- Relationships between licensing demand, population, households, and income.
-- Potential geographic service gaps.
-- Interactive ZIP-level demographic comparisons.
-
-Additional visualizations will become possible once the 311 and OpenStreetMap datasets are integrated.
-
-## Big Data Concepts
-
-This project incorporates several concepts from our Big Data coursework:
-
-- **Batch processing:** Downloading large datasets in manageable batches.
-- **Distributed processing:** Using Spark DataFrames and partitions to process large datasets.
-- **Schema management:** Standardizing data types across independent sources.
-- **Data quality:** Identifying missing values, invalid records, and duplicates.
-- **Distributed aggregation:** Grouping individual records into geographic summaries.
-- **Spark SQL:** Transforming and joining structured datasets.
-- **Shuffling:** Redistributing records across partitions during aggregation and joins.
-- **Lazy evaluation:** Building transformations before executing Spark actions.
-- **Caching:** Reusing computed datasets for validation and export.
-- **Columnar storage:** Using Parquet for efficient data storage and retrieval.
-- **Partition management:** Reducing the small final dataset to one partition for CSV export.
-
-Clustering, geospatial processing, and scalability benchmarking will be incorporated during later development stages.
-
-## Current Development Progress
-
-### Completed
-
-- [x] Repository and environment setup
-- [x] Dog licensing data acquisition
-- [x] Dog recreation facility acquisition
-- [x] Census demographic acquisition
-- [x] Initial ingestion and profiling
-- [x] Initial data cleaning
-- [x] NYC geographic reference acquisition
-- [x] Exploratory licensing analysis
-- [x] Cross-extraction duplicate analysis
-- [x] Initial ZIP-level aggregation
-- [x] Initial dataset integration
-- [x] Preliminary normalized demand metrics
-- [x] Parquet and CSV exports
-- [x] Export verification
-
-### Remaining
-
-- [ ] Complete 311 complaint acquisition
-- [ ] Complete OpenStreetMap pet service acquisition
-- [ ] Clean and integrate remaining datasets
-- [ ] Recover missing geographic assignments where possible
-- [ ] Geographic proximity analysis
-- [ ] Service-specific demand rankings
-- [ ] Spark MLlib K-means clustering
-- [ ] Scalability and performance benchmarking
-- [ ] Final Tableau datasets
-- [ ] Interactive visualizations
-- [ ] Final report and presentation
+- **Batch acquisition:** Ordered API pagination and streaming OSM extraction avoid loading entire source datasets into memory.
+- **Spark partitions and lazy evaluation:** DataFrames distribute work across partitions; actions trigger execution.
+- **Aggregation, joins and shuffling:** ZIP-level summaries combine independent sources using groupBy, SQL and geographic keys.
+- **Columnar storage:** Parquet preserves types and supports efficient reads.
+- **Geospatial indexing:** MongoDB 2dsphere indexes support spatial assignment and nearest-neighbor queries.
+- **Window functions:** Global ranking windows compare eligible areas; this small final workload uses a single partition.
+- **Machine learning:** MLlib standardization, K-means and silhouette evaluation identify descriptive area groups.
+- **Performance evaluation:** Caching, fixed input partition counts and different local thread counts demonstrate parallel processing tradeoffs.
 
 ## Known Limitations
 
-- Licensing records are used as a proxy for pet ownership demand and do not necessarily represent unique dogs.
-- Identical licensing records across extraction years are treated as repetitions, although unique identifiers are unavailable to confirm this.
-- ZIP codes and Census ZCTAs are related but are not identical geographic concepts.
-- ACS five-year estimates represent a multiyear estimation period rather than a single-day population snapshot.
-- Licensing records and facility data may reflect different collection periods.
-- Fourteen dog recreation facilities currently lack valid ZIP codes.
-- Zero matched facilities does not necessarily indicate a complete absence of accessible facilities.
-- Some geographic areas have missing income estimates or zero population.
-- The 311 and OpenStreetMap datasets have not yet been integrated due to API timeout and availability issues.
-- Initial processing has been performed locally using Spark. Distributed scalability will be evaluated during the benchmarking stage.
+- Licensing records are an imperfect proxy for demand and cannot be verified as unique dogs.
+- ZCTAs approximate postal ZIPs; the supplied geographic study frame is not exhaustively validated against municipal boundaries.
+- ACS estimates cover multiple years, and the 2026 OSM snapshot does not align exactly with the 2024 demand reference.
+- OSM coverage is incomplete, omits relations in our extraction and does not fully cover neighboring states. Mapped records are not verified unique businesses or measures of capacity.
+- Proximity uses straight-line distances from ZCTA internal points, not travel times or population-weighted access.
+- 311 complaints reflect reporting behavior and are not direct measures of commercial demand. Only selected 2024 categories were acquired.
+- Equal ranking weights and the 50-record eligibility threshold are heuristics. Tied scarcity values receive the lowest tied percentile position.
+- Clustering describes similarities in selected features and does not establish causation.
+- Benchmarking uses cached data and local threads, not a multi-machine deployment. Live downloads and hardware differences can change results.
 
+## Project Status
 
-## Academic Context
-
-This project is being developed for our Big Data course at NYU Tandon School of Engineering.
-
-The project demonstrates how distributed data processing and analytical techniques can be applied to a real-world geographic service demand problem.
+- [x] Data acquisition, profiling and cleaning
+- [x] ZIP-level aggregation and integration
+- [x] MongoDB spatial assignment and proximity
+- [x] Service availability metrics and rankings
+- [x] MLlib clustering and evaluation
+- [x] Spark performance benchmarking
+- [x] Shared analytical CSV exports
+- [ ] Final repository and reproducibility verification
+- [ ] Tableau visualizations
+- [ ] Professional business report
+- [ ] Final presentation and submission checks

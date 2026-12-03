@@ -195,7 +195,7 @@ def main():
             f"{spark.sparkContext.defaultParallelism}"
         )
 
-        # Load our available datasets.
+        # Load all six datasets used in our analysis.
         dog_licensing = load_json_dataset(
             spark, "dog_licensing"
         )
@@ -209,15 +209,32 @@ def main():
             RAW_DIR / "census" / "acs_2024.csv"
         )
 
-        complaints = load_json_dataset(spark, "311/2024")
+        complaints = load_json_dataset(
+            spark, "311/2024"
+        )
+
+        nyc_zctas = load_json_dataset(
+            spark, "nyc_zctas"
+        )
+
+        osm_services = load_json_dataset(
+            spark, "osm_pet_services"
+        )
+
+        # Exclude nested OSM tags from profiling since
+        # we only use the extracted service attributes.
+        osm_services = osm_services.drop("tags")
 
         # Store our datasets so we can profile them in a loop.
         datasets = {
             "dog_licensing": dog_licensing,
             "dog_runs": dog_runs,
             "census": census,
-            "311_complaints": complaints
+            "311_complaints": complaints,
+            "nyc_zctas": nyc_zctas,
+            "osm_pet_services": osm_services
         }
+
         report = {}
 
         # Run the same profiling steps for each dataset.
