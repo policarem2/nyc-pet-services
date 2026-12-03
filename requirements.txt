@@ -3,4 +3,4 @@ pymongo
 pandas<3.0
 pyarrow
 matplotlib
-requests
+requestsosmium==4.3.2

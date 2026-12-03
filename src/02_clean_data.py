@@ -386,6 +386,156 @@ def clean_311_complaints(df):
     return df
 
 
+def clean_osm_pet_services(df):
+    """Clean our extracted OpenStreetMap pet service records."""
+
+    print("\nCleaning OpenStreetMap pet services...")
+
+    original_count = df.count()
+
+    # Keep the fields we need for geographic analysis.
+    # Additional OSM tags are preserved in the raw JSON.
+    df = df.select(
+        "osm_id",
+        "osm_type",
+        "service_type",
+        "name",
+        "latitude",
+        "longitude",
+        "zipcode",
+        "street",
+        "house_number",
+        "city"
+    )
+
+    df = df.dropDuplicates()
+
+    distinct_count = df.count()
+
+    # Standardize text fields and replace empty strings
+    # with null values.
+    text_columns = [
+        "name",
+        "street",
+        "house_number",
+        "city"
+    ]
+
+    for column in text_columns:
+
+        df = df.withColumn(
+            column,
+            F.when(
+                F.length(F.trim(F.col(column))) > 0,
+                F.trim(F.col(column))
+            )
+        )
+
+    df = df.withColumn(
+        "service_type",
+        F.lower(F.trim(F.col("service_type")))
+    )
+
+    df = df.withColumn(
+        "osm_type",
+        F.lower(F.trim(F.col("osm_type")))
+    )
+
+    df = standardize_zipcode(df)
+
+    # Keep records with valid coordinates.
+    df = df.filter(
+        F.col("latitude").between(-90, 90) &
+        F.col("longitude").between(-180, 180)
+    )
+
+    # Validate our three service categories.
+    invalid_services = df.filter(
+        F.col("service_type").isNull() |
+        ~F.col("service_type").isin(
+            "veterinary",
+            "pet_store",
+            "grooming"
+        )
+    ).count()
+
+    if invalid_services > 0:
+        raise ValueError("Unexpected OSM service categories.")
+
+    # Validate the identifiers used to distinguish OSM elements.
+    invalid_identifiers = df.filter(
+        F.col("osm_id").isNull() |
+        F.col("osm_type").isNull() |
+        ~F.col("osm_type").isin("n", "w")
+    ).count()
+
+    if invalid_identifiers > 0:
+        raise ValueError("Invalid OSM identifiers.")
+
+    # An OSM ID is only unique within its element type.
+    # Include service type since a location can offer
+    # more than one service.
+    repeated_identifiers = (
+        df.groupBy(
+            "osm_type",
+            "osm_id",
+            "service_type"
+        )
+        .count()
+        .filter(F.col("count") > 1)
+        .count()
+    )
+
+    if repeated_identifiers > 0:
+        raise ValueError("Repeated OSM service identifiers.")
+
+    cleaned_count = df.count()
+
+    missing_zipcodes = df.filter(
+        F.col("zipcode").isNull()
+    ).count()
+
+    missing_names = df.filter(
+        F.col("name").isNull()
+    ).count()
+
+    print(f"Original records: {original_count:,}")
+
+    print(
+        f"Exact duplicates removed: "
+        f"{original_count - distinct_count:,}"
+    )
+
+    print(
+        f"Invalid coordinates removed: "
+        f"{distinct_count - cleaned_count:,}"
+    )
+
+    print(f"Cleaned records: {cleaned_count:,}")
+    print(f"Missing ZIP codes: {missing_zipcodes:,}")
+    print(f"Missing business names: {missing_names:,}")
+    print(f"Repeated identifiers: {repeated_identifiers:,}")
+
+    print("\nService distribution:")
+
+    (
+        df.groupBy("service_type")
+        .count()
+        .orderBy(F.desc("count"))
+        .show(truncate=False)
+    )
+
+    print("\nOSM element distribution:")
+
+    (
+        df.groupBy("osm_type")
+        .count()
+        .show(truncate=False)
+    )
+
+    return df
+
+
 def save_cleaned_dataset(df, dataset_name):
     """Save a cleaned dataset for the next pipeline stage."""
 
@@ -402,23 +552,38 @@ def save_cleaned_dataset(df, dataset_name):
 
 
 
+
 def main():
     spark = create_spark_session()
 
     try:
         # Load our raw datasets.
-        dog_licensing = load_json_dataset(spark, "dog_licensing")
-        dog_runs = load_json_dataset(spark, "dog_runs")
+        dog_licensing = load_json_dataset(
+            spark, "dog_licensing"
+        )
+
+        dog_runs = load_json_dataset(
+            spark, "dog_runs"
+        )
+
         census = load_csv_dataset(
             spark, RAW_DIR / "census" / "acs_2024.csv"
         )
-        complaints = load_json_dataset(spark, "311/2024")
+
+        complaints = load_json_dataset(
+            spark, "311/2024"
+        )
+
+        osm_services = load_json_dataset(
+            spark, "osm_pet_services"
+        )
 
         # Clean each dataset using its own cleaning function.
         cleaned_licensing = clean_dog_licensing(dog_licensing)
         cleaned_runs = clean_dog_runs(dog_runs)
         cleaned_census = clean_census(census)
         cleaned_complaints = clean_311_complaints(complaints)
+        cleaned_osm = clean_osm_pet_services(osm_services)
 
         # Store our cleaned DataFrames together so we can
         # inspect and save them using the same loop.
@@ -426,10 +591,12 @@ def main():
             "dog_licensing": cleaned_licensing,
             "dog_runs": cleaned_runs,
             "census": cleaned_census,
-            "311_complaints": cleaned_complaints
+            "311_complaints": cleaned_complaints,
+            "osm_pet_services": cleaned_osm
         }
 
         for dataset_name, df in datasets.items():
+
             print(f"\nCleaned dataset: {dataset_name}")
 
             df.printSchema()
