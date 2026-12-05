@@ -28,9 +28,9 @@ Developed by Madison Policare and Kat Wongsrisoontorn for the Big Data course at
 | Dog recreation facilities | 95 | [NYC Open Data](https://data.cityofnewyork.us/d/hxx3-bwgv) |
 | ACS 2024 five-year estimates | 33,772 | [Census API](https://api.census.gov/data/2024/acs/acs5) |
 | ZCTA boundaries | 221 | [NYC Open Data](https://data.cityofnewyork.us/d/35j5-n34v) |
-| Animal-related 311 complaints, 2024 | 42,832 | [NYC Open Data](https://data.cityofnewyork.us/d/erm2-nwe9) |
+| Animal-related 311 complaints, 2021–2025 | 188,601 | [NYC Open Data](https://data.cityofnewyork.us/d/erm2-nwe9) |
 | Pet service locations | 509 | [Geofabrik New York extract](https://download.geofabrik.de/north-america/us/new-york.html) |
-| **Total** | **896,752** | |
+| **Total** | **1,042,521** | |
 
 OpenStreetMap data © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright). The original OSM snapshot was dated December 1, 2026. Counts above describe the original analytical inputs, excluding test downloads and the full OSM PBF.
 
@@ -153,7 +153,7 @@ Never commit API keys.
 python src/00_download_external.py
 ```
 
-The script downloads licensing, dog runs, Census, ZCTA boundaries and filtered 2024 animal-related 311 complaints. Licensing is downloaded in batches of 50,000 and 311 in batches of 2,000. The 311 query filters exact complaint types and descriptors at the source instead of downloading the full historical dataset.
+The script downloads licensing, dog runs, Census, ZCTA boundaries and filtered animal-related 311 complaints for 2021–2025, one folder per year under `data/raw/311/`. Licensing is downloaded in batches of 50,000 and 311 in batches of 2,000. The 311 query filters exact complaint types and descriptors at the source instead of downloading the full historical dataset. Requests that fail with a temporary server error or timeout are retried up to five times. Each year's downloaded count matched the API's own count for the same filter.
 
 Existing nonempty download directories and Census files are preserved. An interrupted download may also be skipped, so inspect partial files before restarting. Live datasets may change and produce different counts.
 
@@ -208,22 +208,25 @@ The exploration scripts document earlier investigations and are not required for
 | Dog licensing | 819,323 | 777,627 | 41,300 |
 | Dog runs | 95 | 95 | 0 |
 | Census | 33,772 | 33,772 | 0 |
-| 311 complaints | 42,832 | 42,832 | 0 |
+| 311 complaints, 2021–2025 | 188,601 | 188,601 | 0 |
 | OSM services | 509 | 509 | 0 |
 | ZCTA boundaries | 221 | 221 in study frame | 0 |
 
-OSM profiling excludes the nested `tags` field. An additional 396 licensing records were removed for invalid or missing ZIPs. Fourteen dog facilities lacked valid ZIPs and were excluded from ZIP-level facility counts.
+OSM profiling excludes the nested `tags` field. An additional 396 licensing records were removed for invalid or missing ZIPs. Fourteen dog facilities lacked valid ZIPs; the geospatial stage recovers their ZIPs from their locations.
 
-Licensing records were filtered to those active on December 31, 2024. We removed matching records while excluding `extract_year` from the comparison.
+Licensing records were filtered to those active on December 31, 2025. We removed matching records while excluding `extract_year` from the comparison. Early renewals can leave two licenses active for the same dog on the reference date, so we then kept one license per dog, identified by name, sex, birth year, breed and ZIP (the data has no dog ID).
 
 | Licensing stage | Records |
 |---|---:|
 | Cleaned historical records | 777,627 |
-| Active on reference date | 148,541 |
-| Distinct active records | 73,847 |
-| Matched to study frame | 73,540 |
+| Active on reference date | 100,047 |
+| Distinct active records | 65,617 |
+| After removing overlapping renewals | 63,902 |
+| Matched to study frame | 63,692 |
 
-The integrated dataset contains 221 geographic areas, 22 columns, 81 matched dog facilities and 42,358 animal-related complaints. There are 30 missing income estimates and 27 zero-population areas.
+The integrated dataset contains 221 geographic areas, 22 columns and 186,686 animal-related complaints from 2021–2025. Complaint counts are five-year totals. There are 30 missing income estimates and 27 zero-population areas. 1,764 complaints lacked a valid ZIP and 151 fell outside the study frame.
+
+The 311 categories are consistent across years, but 2021 has far fewer dead-animal and dog-waste reports than later years, which likely reflects how those complaints were recorded that year.
 
 ### Geospatial analysis
 
@@ -237,11 +240,15 @@ MongoDB uses `2dsphere` indexes, `$geoIntersects` for spatial assignment and `$g
 
 Distances are unweighted averages across all 221 areas. Availability-gap counts refer to the 176 eligible areas. All 663 nearest-service searches returned results.
 
+Dog runs keep their reported ZIP when it is valid. For the 14 without one, we take a point inside each run's boundary and use `$geoIntersects` to find its ZCTA. All 95 dog runs are matched, and the final datasets use these counts. The preliminary integration export still reflects the 81 runs with reported ZIPs, since it is created before the geospatial stage.
+
 ### Opportunity rankings
 
 Rankings require positive population, at least 50 active licensing records and inclusion in the study scope. ZIP 07305 (Jersey City) is explicitly excluded. All 221 areas remain in the comprehensive exports, but only 176 receive rankings and clusters.
 
 For each service type, Spark `percent_rank()` calculates relative demand (licensing count), scarcity (low services per 1,000 licenses) and proximity disadvantage (greater nearest-service distance).
+
+Many areas have no mapped service of a given type and tie on availability. Since `percent_rank()` gives tied values their lowest position, scarcity is calculated as 1 − `percent_rank()` over availability in ascending order. Areas with no local service therefore all receive a scarcity value of 1, and all three components range from 0 to 1.
 
 ```text
 Opportunity score = 100 × (demand + scarcity + proximity) / 3
@@ -251,11 +258,11 @@ Spark `rank()` orders scores from highest to lowest, retaining ties.
 
 | Service | Highest-ranked ZIP | Score |
 |---|---|---:|
-| Veterinary | 10473 | 66.48 |
-| Pet store | 10465 | 69.71 |
-| Grooming | 10463 | 68.00 |
+| Veterinary | 10473 | 84.95 |
+| Pet store | 10465 | 85.90 |
+| Grooming | 10463 | 90.86 |
 
-Grooming has the largest mapped availability gap and greatest mean nearest-service distance. ZIPs 10473, 10465, 10312 and 10467 appear in the top ten across all three rankings.
+Grooming has the largest mapped availability gap and greatest mean nearest-service distance. ZIPs 10473, 10465 and 10467 appear in the top ten across all three rankings. Every area in each top ten has no mapped local service of that type.
 
 ### K-means clustering
 
@@ -263,22 +270,22 @@ We use six standardized features: active licensing records, median household inc
 
 | k | Silhouette score |
 |---:|---:|
-| 2 | 0.4990 |
-| 3 | 0.4243 |
-| 4 | 0.3785 |
-| 5 | 0.3716 |
+| 2 | 0.4978 |
+| 3 | 0.4661 |
+| 4 | 0.3311 |
+| 5 | 0.3562 |
 
 The two-cluster model achieved the highest score among the tested configurations.
 
 | Cluster characteristic | Cluster 0 | Cluster 1 |
 |---|---:|---:|
 | Areas | 104 | 72 |
-| Mean active licensing records | 544.13 | 232.85 |
-| Mean median household income | $114,073.47 | $70,199.51 |
-| Mean services per 1,000 licenses | 7.88 | 1.09 |
+| Mean active licensing records | 478.24 | 191.46 |
+| Mean median household income | $114,073.47 | $71,239.40 |
+| Mean services per 1,000 licenses | 9.05 | 1.35 |
 | Mean nearest vet (km) | 0.68 | 2.51 |
-| Mean nearest pet store (km) | 0.77 | 2.51 |
-| Mean nearest groomer (km) | 1.18 | 3.76 |
+| Mean nearest pet store (km) | 0.77 | 2.52 |
+| Mean nearest groomer (km) | 1.18 | 3.75 |
 
 Cluster 0 has higher licensing counts and better mapped service access. Cluster 1 has lower mapped availability and longer nearest-service distances. These are descriptive groups, not predictions or evidence of causation.
 
@@ -304,6 +311,7 @@ Four threads reduced full-dataset execution time by approximately 56.6%. The sma
 | `data/final/nyc_zip_integrated/` | 221 × 22 integrated Parquet |
 | `data/final/osm_services_assigned/` | 509 × 13 spatial service records |
 | `data/final/service_proximity/` | 221 × 10 proximity dataset |
+| `data/final/dog_runs_assigned/` | 95 × 4 dog runs with reported or recovered ZIPs |
 | `data/final/nyc_service_metrics/` | 221 × 52 analytical metrics |
 | `data/final/nyc_service_rankings/` | 176 × 65 ranked areas |
 | `data/final/nyc_clustered_areas/` | 176 × 66 clustered areas |
@@ -323,10 +331,10 @@ The final comprehensive dataset extends the integrated data with proximity, avai
 | `land_area`, `water_area` | Geographic area measurements from the source |
 | `latitude`, `longitude` | Geographic center coordinates |
 | `internal_latitude`, `internal_longitude` | Internal point used for proximity searches |
-| `active_license_records` | Distinct active licensing records at the reference date |
-| `dog_facility_count` | Matched active dog recreation facilities |
+| `active_license_records` | Active licenses on December 31, 2025, keeping one license per dog |
+| `dog_facility_count` | Active dog recreation facilities, including those with ZIPs recovered by location |
 | `population`, `households`, `median_household_income` | ACS demographic estimates |
-| `animal_complaint_count` | Total matched animal-related 311 complaints |
+| `animal_complaint_count` | Total matched animal-related 311 complaints, 2021–2025 |
 | `animal_welfare_complaints`, `dog_community_complaints`, `facility_complaints`, `animal_sanitation_complaints`, `general_animal_complaints` | Complaint category counts |
 | `licenses_per_1000_residents` | Licensing records per 1,000 residents |
 | `facilities_per_1000_licenses` | Dog facilities per 1,000 active licensing records |
@@ -381,11 +389,13 @@ The original export contains 221 rows. Spark writes CSV and Parquet outputs as d
 
 - Licensing records are an imperfect proxy for demand and cannot be verified as unique dogs.
 - ZCTAs approximate postal ZIPs; the supplied geographic study frame is not exhaustively validated against municipal boundaries.
-- ACS estimates cover multiple years, and the 2026 OSM snapshot does not align exactly with the 2024 demand reference.
+- ACS estimates cover multiple years, and the 2026 OSM snapshot does not align exactly with the December 31, 2025 demand reference.
+- Licenses renewed after the data was extracted may be missing, so active licenses on December 31, 2025 (65,617) are fewer than on December 31, 2024 (73,847).
+- Removing overlapping renewals assumes that two active licenses with the same name, sex, birth year, breed and ZIP belong to one dog.
 - OSM coverage is incomplete, omits relations in our extraction and does not fully cover neighboring states. Mapped records are not verified unique businesses or measures of capacity.
 - Proximity uses straight-line distances from ZCTA internal points, not travel times or population-weighted access.
-- 311 complaints reflect reporting behavior and are not direct measures of commercial demand. Only selected 2024 categories were acquired.
-- Equal ranking weights and the 50-record eligibility threshold are heuristics. Tied scarcity values receive the lowest tied percentile position.
+- 311 complaints reflect reporting behavior and are not direct measures of commercial demand. Only selected animal-related categories from 2021–2025 were acquired.
+- Equal ranking weights and the 50-record eligibility threshold are heuristics. Areas with no mapped local service share the maximum scarcity value, so the ranking does not distinguish between them on scarcity.
 - Clustering describes similarities in selected features and does not establish causation.
 - Benchmarking uses cached data and local threads, not a multi-machine deployment. Live downloads and hardware differences can change results.
 
@@ -398,7 +408,7 @@ The original export contains 221 rows. Spark writes CSV and Parquet outputs as d
 - [x] MLlib clustering and evaluation
 - [x] Spark performance benchmarking
 - [x] Shared analytical CSV exports
-- [ ] Final repository and reproducibility verification
+- [x] Final repository and reproducibility verification
 - [ ] Tableau visualizations
 - [ ] Professional business report
 - [ ] Final presentation and submission checks

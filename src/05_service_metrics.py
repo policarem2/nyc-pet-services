@@ -91,6 +91,60 @@ def aggregate_pet_services(spark, services):
 
     return aggregated
 
+def update_dog_facility_counts(integrated, dog_runs):
+    """Count dog runs per ZIP, including recovered ZIPs."""
+
+    facility_counts = (
+        dog_runs
+        .filter(F.col("zipcode").isNotNull())
+        .groupBy("zipcode")
+        .agg(
+            F.countDistinct("facility_id")
+            .alias("located_facility_count")
+        )
+    )
+
+    updated = integrated.join(
+        facility_counts,
+        on="zipcode",
+        how="left"
+    )
+
+    # Overwrite the existing columns so their position
+    # in the exported datasets stays the same.
+    updated = (
+        updated
+        .withColumn(
+            "dog_facility_count",
+            F.coalesce(
+                F.col("located_facility_count"),
+                F.lit(0)
+            ).cast("long")
+        )
+        .withColumn(
+            "facilities_per_1000_licenses",
+            F.when(
+                F.col("active_license_records") > 0,
+                F.round(
+                    F.col("dog_facility_count")
+                    / F.col("active_license_records")
+                    * 1000,
+                    2
+                )
+            )
+        )
+        .drop("located_facility_count")
+    )
+
+    matched = updated.agg(
+        F.sum("dog_facility_count")
+    ).first()[0]
+
+    print(f"\nDog facilities matched to study ZIPs: {matched:,}")
+
+    return updated
+
+
 def validate_unique_zipcodes(df, dataset_name):
     """Make sure each ZIP code only appears once."""
 
@@ -636,6 +690,16 @@ def main():
 
         proximity = load_final_dataset(
             spark, "service_proximity"
+        )
+
+        dog_runs = load_final_dataset(
+            spark, "dog_runs_assigned"
+        )
+
+        # Replace the reported-ZIP facility counts with counts
+        # that include dog runs recovered by location.
+        integrated = update_dog_facility_counts(
+            integrated, dog_runs
         )
 
         service_counts = aggregate_pet_services(
