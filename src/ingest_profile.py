@@ -42,7 +42,8 @@ def load_json_dataset(spark, dataset_name):
     dataset_path = RAW_DIR / dataset_name
 
     # Locate our batch files before passing them to Spark.
-    files = sorted(dataset_path.glob("*.json"))
+    # Search subfolders too, since 311 is stored by year.
+    files = sorted(dataset_path.rglob("*.json"))
 
     if not files:
         raise FileNotFoundError(
@@ -210,7 +211,7 @@ def main():
         )
 
         complaints = load_json_dataset(
-            spark, "311/2024"
+            spark, "311"
         )
 
         nyc_zctas = load_json_dataset(

@@ -7,6 +7,7 @@ to collect raw JSON and CSV data before cleaning and joining it in PySpark.
 import csv
 import json
 import os
+import time
 from pathlib import Path
 
 import requests
@@ -16,6 +17,41 @@ BASE_URL = "https://data.cityofnewyork.us/resource"
 
 # Download in batches so we don't have to hold the entire dataset in memory.
 BATCH_SIZE = 50000
+
+# Five years of animal-related 311 complaints, ending with the
+# year of our licensing reference date (December 31, 2025).
+COMPLAINT_YEARS = range(2021, 2026)
+
+
+def request_with_retries(url, params, attempts=5):
+    """Request one batch, retrying temporary server errors."""
+
+    for attempt in range(1, attempts + 1):
+        try:
+            response = requests.get(url, params=params, timeout=120)
+
+            # NYC Open Data sometimes returns 5xx errors under load.
+            if response.status_code < 500:
+                response.raise_for_status()
+                return response.json()
+
+            error = f"HTTP {response.status_code}"
+
+        except (
+            requests.exceptions.Timeout,
+            requests.exceptions.ConnectionError
+        ) as exception:
+            error = type(exception).__name__
+
+        if attempt == attempts:
+            raise RuntimeError(
+                f"Request failed after {attempts} attempts: {error}"
+            )
+
+        # Wait longer after each failed attempt.
+        wait_seconds = 10 * attempt
+        print(f"  {error}; retrying in {wait_seconds} seconds...")
+        time.sleep(wait_seconds)
 
 
 def download_dataset(url, dataset_name, order_by, batch_size=BATCH_SIZE,
@@ -50,9 +86,7 @@ def download_dataset(url, dataset_name, order_by, batch_size=BATCH_SIZE,
         if where is not None:
             params["$where"] = where
 
-        response = requests.get(url, params=params, timeout=60)
-        response.raise_for_status()
-        records = response.json()
+        records = request_with_retries(url, params)
 
         if not records:
             break
@@ -351,19 +385,23 @@ def main():
         ("Dog licensing", download_dog_licensing),
         ("Dog runs", download_dog_runs),
         ("Census demographics", download_census_data),
-        ("NYC ZCTA boundaries", download_nyc_zctas),
-        ("2024 animal-related complaints", download_311_year)
+        ("NYC ZCTA boundaries", download_nyc_zctas)
     ]
+
+    # Download each 311 year separately so a timeout only
+    # affects one year and existing years are preserved.
+    for year in COMPLAINT_YEARS:
+        datasets.append((
+            f"{year} animal-related complaints",
+            lambda year=year: download_311_year(year)
+        ))
 
     for dataset_name, download_function in datasets:
 
         print(f"\nProcessing: {dataset_name}")
 
         try:
-            if dataset_name == "2024 animal-related complaints":
-                download_function(2024)
-            else:
-                download_function()
+            download_function()
 
         except FileExistsError as error:
             print(f"Skipped: {error}")

@@ -19,7 +19,18 @@ from ingest_profile import (
 PROCESSED_DIR = Path("data/processed")
 FINAL_DIR = Path("data/final")
 
-REFERENCE_DATE = "2024-12-31"
+REFERENCE_DATE = "2025-12-31"
+
+# Fields that together describe one dog. The licensing data has
+# no dog ID, so we use these to spot early renewals that leave
+# two licenses active for the same dog on our reference date.
+DOG_IDENTITY_COLUMNS = [
+    "dog_name",
+    "gender",
+    "birth_year",
+    "breed",
+    "zipcode"
+]
 
 
 def load_processed_dataset(spark, dataset_name):
@@ -103,6 +114,12 @@ def aggregate_dog_licensing(df):
 
     distinct_count = active.count()
 
+    # An early renewal creates a second license that overlaps
+    # the old one, so keep one active license per dog.
+    active = active.dropDuplicates(DOG_IDENTITY_COLUMNS)
+
+    dog_count = active.count()
+
     print(f"  Reference date: {REFERENCE_DATE}")
     print(f"  Active records: {active_count:,}")
     print(f"  Distinct active records: {distinct_count:,}")
@@ -110,6 +127,11 @@ def aggregate_dog_licensing(df):
         f"  Repeated records removed: "
         f"{active_count - distinct_count:,}"
     )
+    print(
+        f"  Overlapping renewals removed: "
+        f"{distinct_count - dog_count:,}"
+    )
+    print(f"  Likely distinct licensed dogs: {dog_count:,}")
 
     # Spark groups records by ZIP across its partitions.
     aggregated = (

@@ -20,6 +20,10 @@ from ingest_profile import (
 RAW_DIR = Path("data/raw")
 PROCESSED_DIR = Path("data/processed")
 
+# 311 complaint years acquired by 00_download_external.py.
+COMPLAINT_START_YEAR = 2021
+COMPLAINT_END_YEAR = 2025
+
 
 def standardize_zipcode(df):
     """Standardize ZIP codes across our datasets."""
@@ -290,10 +294,12 @@ def clean_311_complaints(df):
     if missing_ids > 0 or duplicate_ids > 0:
         raise ValueError("Complaint IDs need further inspection.")
 
-    # Make sure all complaints belong to our intended analysis year.
+    # Make sure all complaints belong to our intended analysis years.
     invalid_dates = df.filter(
         F.col("created_date").isNull() |
-        (F.year("created_date") != 2024)
+        ~F.year("created_date").between(
+            COMPLAINT_START_YEAR, COMPLAINT_END_YEAR
+        )
     ).count()
 
     if invalid_dates > 0:
@@ -319,10 +325,9 @@ def clean_311_complaints(df):
             (complaint_type == "Dirty Condition") &
             (descriptor == "Dog Waste")
         ) |
-        (
-            (complaint_type == "Violation of Park Rules") &
-            (descriptor == "Dog Off Leash")
-        )
+        # Off-leash dogs are reported under more than one
+        # complaint type, such as "Animal in a Park".
+        (descriptor == "Dog Off Leash")
     )
 
     facility = (
@@ -571,7 +576,7 @@ def main():
         )
 
         complaints = load_json_dataset(
-            spark, "311/2024"
+            spark, "311"
         )
 
         osm_services = load_json_dataset(

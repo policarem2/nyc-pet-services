@@ -112,9 +112,12 @@ def calculate_service_rankings(df, service_type):
     )
 
     # Lower service availability should receive
-    # a higher scarcity percentile.
+    # a higher scarcity percentile. Many areas have no
+    # services and tie, and percent_rank() gives ties the
+    # lowest position. Ranking ascending and subtracting
+    # from 1 gives tied zero-service areas the top value.
     scarcity_window = Window.orderBy(
-        F.col(availability_column).desc()
+        F.col(availability_column).asc()
     )
 
     # Greater distances should receive
@@ -139,7 +142,7 @@ def calculate_service_rankings(df, service_type):
 
     df = df.withColumn(
         scarcity_column,
-        F.percent_rank().over(scarcity_window)
+        1 - F.percent_rank().over(scarcity_window)
     )
 
     df = df.withColumn(

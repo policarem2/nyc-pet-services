@@ -498,6 +498,114 @@ def investigate_duplicate_services(services):
     return candidates
 
 
+def representative_point(geometry):
+    """Approximate a dog run's location from its boundary."""
+
+    # Dog runs are small, so the average of the first
+    # polygon's outer ring gives a point inside the park.
+    outer_ring = geometry["coordinates"][0][0]
+
+    longitudes = [point[0] for point in outer_ring]
+    latitudes = [point[1] for point in outer_ring]
+
+    return {
+        "type": "Point",
+        "coordinates": [
+            sum(longitudes) / len(longitudes),
+            sum(latitudes) / len(latitudes)
+        ]
+    }
+
+
+def assign_dog_runs_to_zctas(spark, zctas):
+    """Recover ZIP codes for dog runs that are missing one."""
+
+    input_path = PROCESSED_DIR / "dog_runs"
+
+    df = spark.read.parquet(
+        input_path.resolve().as_uri()
+    )
+
+    records = []
+
+    assignment_counts = {
+        "reported": 0,
+        "recovered": 0,
+        "outside_study_area": 0,
+        "ambiguous": 0
+    }
+
+    for row in df.collect():
+        record = row.asDict(recursive=True)
+
+        zipcode = record["zipcode"]
+        status = "reported"
+
+        # Keep valid reported ZIPs and only use the
+        # location to fill in missing ones.
+        if zipcode is None:
+            point = representative_point(record["geometry"])
+
+            matches = [
+                match["zipcode"]
+                for match in zctas.find(
+                    {
+                        "geometry": {
+                            "$geoIntersects": {
+                                "$geometry": point
+                            }
+                        }
+                    },
+                    {"_id": 0, "zipcode": 1}
+                )
+            ]
+
+            if len(matches) == 1:
+                zipcode = matches[0]
+                status = "recovered"
+            elif len(matches) == 0:
+                status = "outside_study_area"
+            else:
+                status = "ambiguous"
+
+        assignment_counts[status] += 1
+
+        records.append({
+            "facility_id": str(record["facility_id"]),
+            "name": record["name"],
+            "zipcode": zipcode,
+            "assignment_status": status
+        })
+
+    print("\nDog run ZIP assignment:")
+
+    for status, count in assignment_counts.items():
+        print(f"  {status}: {count:,}")
+
+    dog_runs = spark.createDataFrame(
+        records,
+        schema="""
+            facility_id STRING,
+            name STRING,
+            zipcode STRING,
+            assignment_status STRING
+        """
+    )
+
+    if dog_runs.count() != df.count():
+        raise ValueError("Unexpected dog run record count.")
+
+    FINAL_DIR.mkdir(parents=True, exist_ok=True)
+
+    output_path = FINAL_DIR / "dog_runs_assigned"
+
+    dog_runs.write.mode("overwrite").parquet(
+        output_path.resolve().as_uri()
+    )
+
+    print(f"Saved dog run assignments to: {output_path}")
+
+
 def calculate_service_proximity(zctas, services):
     """Find the nearest service of each type for every ZCTA."""
 
@@ -781,6 +889,9 @@ def main():
 
         # Check for potentially duplicated businesses.
         investigate_duplicate_services(services)
+
+        # Recover ZIP codes for dog runs missing one.
+        assign_dog_runs_to_zctas(spark, zctas)
 
         # Calculate accessibility for each service type.
         proximity_results = calculate_service_proximity(
