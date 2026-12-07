@@ -2,3 +2,5 @@ pyspark
 pymongo
 requests
 osmium==4.3.2
+overturemaps==2.1.1
+shapely==2.2.0
