@@ -11,6 +11,9 @@ from pathlib import Path
 from pymongo import MongoClient, GEOSPHERE, ReplaceOne, UpdateOne
 from pyspark.sql import functions as F
 
+import json
+import re
+
 from ingest_profile import (
     create_spark_session,
     load_json_dataset
@@ -22,6 +25,9 @@ FINAL_DIR = Path("data/final")
 
 MONGO_URI = "mongodb://localhost:27017/"
 DATABASE_NAME = "nyc_pet_services"
+
+OVERTURE_FILE = Path("data/raw/overture/pet_services.json")
+MIN_OVERTURE_CONFIDENCE = 0.50
 
 
 def connect_to_mongodb():
@@ -47,7 +53,7 @@ def initialize_collections(database):
     """Prepare collections for our geographic datasets."""
 
     zctas = database["zcta_boundaries"]
-    services = database["pet_services"]
+    services = database["combined_pet_services"]
 
     # Create geospatial indexes so MongoDB can efficiently
     # search geographic points and polygon boundaries.
@@ -181,6 +187,7 @@ def import_pet_services(spark, collection):
 
         document = {
             "_id": document_id,
+            "source": "osm",
             "osm_id": record["osm_id"],
             "osm_type": record["osm_type"],
             "service_type": record["service_type"],
@@ -236,6 +243,78 @@ def import_pet_services(spark, collection):
 
     for result in collection.aggregate(pipeline):
         print(f"  {result['_id']}: {result['count']:,}")
+
+
+def import_overture_services(collection):
+    """Import supplementary pet services from Overture."""
+
+    print("\nImporting Overture pet services...")
+
+    with OVERTURE_FILE.open("r", encoding="utf-8") as file:
+        records = json.load(file)
+
+    operations = []
+    excluded = 0
+
+    for record in records:
+        confidence = record.get("confidence")
+
+        # Exclude records with low or missing confidence.
+        if confidence is None or confidence < MIN_OVERTURE_CONFIDENCE:
+            excluded += 1
+            continue
+
+        document_id = (
+            f"overture_{record['overture_id']}_"
+            f"{record['service_type']}"
+        )
+
+        zipcode = record.get("zipcode")
+        if zipcode:
+            zipcode = zipcode.strip()
+            if not re.fullmatch(r"[0-9]{5}", zipcode):
+                zipcode = None
+        else:
+            zipcode = None
+
+        document = {
+            "_id": document_id,
+            "source": "overture",
+            "overture_id": record["overture_id"],
+            "osm_id": None,
+            "osm_type": None,
+            "service_type": record["service_type"],
+            "name": record["name"],
+            "reported_zipcode": zipcode,
+            "street": None,
+            "house_number": None,
+            "address": record.get("address"),
+            "city": record.get("city"),
+            "confidence": confidence,
+            "operating_status": record.get("operating_status"),
+            "sources": record.get("sources", []),
+            "location": {
+                "type": "Point",
+                "coordinates": [
+                    record["longitude"],
+                    record["latitude"]
+                ]
+            }
+        }
+
+        operations.append(
+            ReplaceOne({"_id": document_id}, document, upsert=True)
+        )
+
+    if not operations:
+        raise ValueError("No Overture records available for import.")
+
+    collection.bulk_write(operations)
+
+    print(f"Input records: {len(records):,}")
+    print(f"Excluded by confidence: {excluded:,}")
+    print(f"Imported records: {len(operations):,}")
+    print(f"Combined service records: {collection.count_documents({}):,}")
 
 
 def assign_services_to_zctas(zctas, services):
@@ -471,8 +550,8 @@ def investigate_duplicate_services(services):
                 "service_type": service["service_type"],
                 "first_id": service["_id"],
                 "second_id": nearby["_id"],
-                "first_osm_type": service["osm_type"],
-                "second_osm_type": nearby["osm_type"],
+                "first_source": service.get("source"),
+                "second_source": nearby.get("source"),
                 "first_zipcode": service.get(
                     "assigned_zipcode"
                 ),
@@ -496,6 +575,53 @@ def investigate_duplicate_services(services):
     print("No records were removed.")
 
     return candidates
+
+
+def remove_duplicate_services(services, candidates):
+    """Keep OSM records for unambiguous cross-source matches."""
+
+    if services.name != "combined_pet_services":
+        raise RuntimeError("Unexpected service collection.")
+
+    # Leave overlapping matches for review rather than guessing.
+    pair_counts = {}
+    for pair in candidates:
+        for key in ("first_id", "second_id"):
+            record_id = pair[key]
+            pair_counts[record_id] = pair_counts.get(record_id, 0) + 1
+
+    removed = 0
+    for pair in candidates:
+        if {pair["first_source"], pair["second_source"]} != {"osm", "overture"}:
+            continue
+        if pair["first_zipcode"] != pair["second_zipcode"]:
+            continue
+        if any(pair_counts[pair[key]] != 1 for key in ("first_id", "second_id")):
+            continue
+
+        osm_key = "first" if pair["first_source"] == "osm" else "second"
+        other_key = "second" if osm_key == "first" else "first"
+        osm_id = pair[f"{osm_key}_id"]
+        overture_id = pair[f"{other_key}_id"]
+        duplicate = services.find_one({"_id": overture_id, "source": "overture"})
+        if duplicate is None:
+            raise ValueError("Missing duplicate record.")
+
+        # Preserve the matched source record for provenance.
+        result = services.update_one(
+            {"_id": osm_id, "source": "osm"},
+            {"$set": {"matched_overture": duplicate}}
+        )
+        if result.matched_count != 1:
+            raise ValueError("Missing OSM match.")
+        removed += services.delete_one(
+            {"_id": overture_id, "source": "overture"}
+        ).deleted_count
+
+    print(f"\nDuplicate records removed: {removed:,}")
+    print(f"Candidate pairs retained for review: {len(candidates) - removed:,}")
+    print(f"Final regional service records: {services.count_documents({}):,}")
+    print(f"Assigned service records: {services.count_documents({'assigned_zipcode': {'$ne': None}}):,}")
 
 
 def representative_point(geometry):
@@ -765,7 +891,10 @@ def export_geospatial_results(
             "service_id": service["_id"],
             # Convert BSON integers into native Python integers
             # so Spark accepts our schema.
-            "osm_id": int(service["osm_id"]),
+            "osm_id": (
+                int(service["osm_id"])
+                if service.get("osm_id") is not None else None
+            ),
             "osm_type": service["osm_type"],
             "service_type": service["service_type"],
             "name": service.get("name"),
@@ -782,7 +911,9 @@ def export_geospatial_results(
             "longitude": coordinates[0],
             "street": service.get("street"),
             "house_number": service.get("house_number"),
-            "city": service.get("city")
+            "city": service.get("city"),
+            "source": service.get("source"),
+            "overture_id": service.get("overture_id") or (service.get("matched_overture") or {}).get("overture_id")
         })
 
     # Convert our Python records into Spark DataFrames.
@@ -799,7 +930,9 @@ def export_geospatial_results(
         longitude DOUBLE,
         street STRING,
         house_number STRING,
-        city STRING
+        city STRING,
+        source STRING,
+        overture_id STRING
     """
 
     proximity_schema = """
@@ -880,30 +1013,32 @@ def main():
 
         zctas, services = initialize_collections(database)
 
-        # Import our geographic datasets into MongoDB.
+        # Verify inputs before rebuilding our combined collection.
+        if not OVERTURE_FILE.is_file():
+            raise FileNotFoundError(OVERTURE_FILE)
+        if not (PROCESSED_DIR / "osm_pet_services").exists():
+            raise FileNotFoundError(PROCESSED_DIR / "osm_pet_services")
+
+        # Only clear the new combined collection, not the original OSM data.
+        if services.name != "combined_pet_services":
+            raise RuntimeError("Unexpected service collection.")
+        services.delete_many({})
+
         import_zcta_boundaries(spark, zctas)
         import_pet_services(spark, services)
+        import_overture_services(services)
 
         # Assign services to their geographic ZCTAs.
         assign_services_to_zctas(zctas, services)
 
-        # Check for potentially duplicated businesses.
-        investigate_duplicate_services(services)
+        # Remove only unambiguous cross-source duplicates.
+        candidates = investigate_duplicate_services(services)
+        remove_duplicate_services(services, candidates)
 
-        # Recover ZIP codes for dog runs missing one.
+        # Recover missing dog run ZIPs and calculate accessibility.
         assign_dog_runs_to_zctas(spark, zctas)
-
-        # Calculate accessibility for each service type.
-        proximity_results = calculate_service_proximity(
-            zctas, services
-        )
-
-        # Bring our geographic results back into Spark.
-        export_geospatial_results(
-            spark,
-            services,
-            proximity_results
-        )
+        proximity_results = calculate_service_proximity(zctas, services)
+        export_geospatial_results(spark, services, proximity_results)
 
         print("\nGeospatial pipeline complete!")
 
