@@ -35,7 +35,7 @@ We use public datasets, Spark-based data processing, MongoDB geospatial queries,
 | ZIP code areas | 221 | [NYC Open Data](https://data.cityofnewyork.us/d/35j5-n34v) |
 | Animal-related 311 complaints, 2021–2025 | 188,601 | [NYC Open Data](https://data.cityofnewyork.us/d/erm2-nwe9) |
 | OpenStreetMap pet services | 509 | [Geofabrik](https://download.geofabrik.de/north-america/us/new-york/index.html) |
-| All businesses in the NYC area | 703,378 | [Overture Maps](https://docs.overturemaps.org/guides/places/) |
+| Businesses in the NYC area | 703,378 | [Overture Maps](https://docs.overturemaps.org/guides/places/) |
 | **Total** | **1,745,899** | |
 
 OpenStreetMap and Overture were combined, and duplicates and low-confidence records were removed. The final dataset had 1,454 pet services in NYC.
