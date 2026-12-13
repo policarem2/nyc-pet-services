@@ -34,7 +34,7 @@ We use public datasets, Spark-based data processing, MongoDB geospatial queries,
 | Census ACS 5-year estimates, 2020–2024 | 33,772 | [U.S. Census Bureau](https://www.census.gov/data/developers/data-sets/acs-5year.html) |
 | ZIP code areas | 221 | [NYC Open Data](https://data.cityofnewyork.us/d/35j5-n34v) |
 | Animal-related 311 complaints, 2021–2025 | 188,601 | [NYC Open Data](https://data.cityofnewyork.us/d/erm2-nwe9) |
-| OpenStreetMap pet services | 509 | [Geofabrik](https://download.geofabrik.de/north-america/us/new-york/index.html) |
+| OpenStreetMap pet services | 509 | [Geofabrik](https://download.geofabrik.de/north-america/us/new-york/) |
 | Businesses in the NYC area | 703,378 | [Overture Maps](https://docs.overturemaps.org/guides/places/) |
 | **Total** | **1,745,899** | |
 
@@ -155,7 +155,7 @@ If a download fails partway through, check the affected directory before rerunni
 
 ### 2. Extract OpenStreetMap services
 
-Download the New York State PBF from [Geofabrik](https://download.geofabrik.de/north-america/us/new-york/index.html) and place it in `data/raw/osm/`.
+Download the New York State PBF from [Geofabrik](https://download.geofabrik.de/north-america/us/new-york/) and place it in `data/raw/osm/`.
 
 The file used was `new-york-261201.osm.pbf`. If you use a different snapshot, update `OSM_FILE` in `src/01_extract_osm.py`. A newer snapshot will not necessarily reproduce our results.
 
