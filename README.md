@@ -11,7 +11,7 @@ We use public datasets, Spark-based data processing, MongoDB geospatial queries,
 
 **Interactive dashboards:** [NYC Pet Services on Tableau Public](https://public.tableau.com/app/profile/kat.wongsrisoontorn/viz/NYCPetServices/Demand)
 
-*See the project report for the full methodology, results, and limitations.*
+*See the [project report](https://docs.google.com/document/d/1amghYt9XxdDhhXgXMtptAmwlSTaMTXyEt9j0p4bqq7c/edit?usp=sharing) for the full methodology, results, and limitations.*
 
 ## Technology Stack
 
